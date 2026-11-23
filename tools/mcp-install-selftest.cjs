@@ -328,6 +328,62 @@ async function main() {
     );
     const legacyResult = await mod.applyUninstall({ projectPath: at("legacy"), packageId: "com.vrchat-project.mcp" });
     check("没有指纹的老 receipt 仍可卸载", legacyResult.removed.length === 1, String(legacyResult.removed.length));
+
+    // ── 15. ports are reported from EVIDENCE, never computed ───────────────
+    //
+    // The bridge picks its own port from a hash of the project path. Re-implementing
+    // that hash here would put a second implementation of someone else's format in
+    // this codebase, and its failure mode is the worst kind: a confidently wrong
+    // number that reads like a measurement. So the registry is read, and its absence
+    // must be reported as "no evidence" — not as "nothing is running".
+    const fakeAppData = path.join(base, "appdata");
+    fs.mkdirSync(path.join(fakeAppData, "UnityMCP", "registry"), { recursive: true });
+    const emptyReg = mod.readDiscoveryRegistry({ localAppData: fakeAppData });
+    check("空登记表：无条目", emptyReg.entries.length === 0, String(emptyReg.entries.length));
+    check("空登记表：不报错", emptyReg.error === null, String(emptyReg.error));
+
+    const noReg = mod.readDiscoveryRegistry({ localAppData: path.join(base, "no-such-appdata") });
+    check("登记表缺失：报错为 null 但目录仍在", noReg.entries.length === 0 && noReg.dir !== null, String(noReg.dir));
+
+    const regDir = path.join(fakeAppData, "UnityMCP", "registry");
+    makeProject(at("live"), "2022.3.22f1", { dependencies: {} });
+    fs.writeFileSync(
+      path.join(regDir, "aaaa1111.json"),
+      JSON.stringify({ projectPath: at("live"), port: 47731 }),
+    );
+    fs.writeFileSync(
+      path.join(regDir, "bbbb2222.json"),
+      JSON.stringify({ projectPath: "D:/elsewhere/other-project", port: 47731 }),
+    );
+    fs.writeFileSync(path.join(regDir, "broken.json"), "{not json");
+
+    const liveReport = mod.doctor({ projectPath: at("live"), localAppData: fakeAppData });
+    check("坏 JSON 被跳过而不是抛错", liveReport.registry.entries.length === 2, String(liveReport.registry.entries.length));
+    check("认出登记表可用", liveReport.registry.available === true, String(liveReport.registry.available));
+    check(
+      "标记出本工程的实例",
+      liveReport.registry.entries.some((entry) => entry.isThisProject === true),
+      JSON.stringify(liveReport.registry.entries.map((entry) => entry.isThisProject)),
+    );
+    check("同端口被两个工程占用时报冲突", liveReport.portClashes.length === 1, JSON.stringify(liveReport.portClashes));
+    const liveText = mod.renderDoctor(liveReport);
+    check("报告里点名端口冲突", /端口冲突/.test(liveText) && /47731/.test(liveText), liveText.split("\n").find((l) => l.includes("冲突")) ?? "");
+    check("报告里标出「←本工程」", /←本工程/.test(liveText));
+
+    // No registry at all → say "no evidence", explicitly not "nothing running".
+    // The sentence itself contains the phrase 不等于没有实例 to disclaim it, so the
+    // assertion has to look for an affirmative claim rather than the bare words.
+    makeProject(at("bare"), "2022.3.22f1", { dependencies: {} });
+    const bareReport = mod.doctor({ projectPath: at("bare"), localAppData: path.join(base, "absent-appdata") });
+    const bareText = mod.renderDoctor(bareReport);
+    check("无登记表时报「无证据」", /无证据/.test(bareText), bareText.split("\n").find((l) => l.includes("实例")) ?? "");
+    check("无登记表时不用肯定句宣称没实例", !/没有(任何)?实例在跑/.test(bareText), "");
+    check("无登记表时明确写出「不等于没有实例」", /不等于没有实例/.test(bareText), "");
+
+    // Declared ranges are facts about the bridges; no overlap today, and the function
+    // must stay honest when that changes rather than hardcoding "no overlap".
+    const overlaps = mod.portRangesOverlap();
+    check("区间重叠按声明值计算（当前为空）", Array.isArray(overlaps) && overlaps.length === 0, JSON.stringify(overlaps));
   } finally {
     cleanup();
   }
