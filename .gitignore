@@ -65,6 +65,7 @@ rel.txt
 .probe-digest-repeat.mjs
 .probe-project-new.mjs
 .probe-install-mcp.mjs
+.probe-scan-coverage.mjs
 
 # Local install artifacts.
 #
