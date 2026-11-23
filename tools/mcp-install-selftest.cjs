@@ -210,6 +210,38 @@ async function main() {
     mod.applyInstall(crlfPlan);
     const crlfText = fs.readFileSync(path.join(at("crlf"), "Packages", "manifest.json"), "utf8");
     check("apply 保持 CRLF 不被改成 LF", crlfText.includes("\r\n"), JSON.stringify(crlfText.slice(0, 20)));
+
+    // ── 12. a package under Packages/ is MANAGED, not a hand copy ──────────
+    //
+    // Regression from a real run: a properly VPM-installed bridge showed up as
+    // "在 Assets/ 里，无版本、无 lock，卸载靠删目录" because the asmdef sweep
+    // labelled every match `assets` regardless of where the file sat. That advice
+    // would have had the user delete a managed package by hand.
+    makeProject(at("managed"), "2022.3.22f1", { dependencies: {} });
+    fs.writeFileSync(
+      path.join(at("managed"), "Packages", "vpm-manifest.json"),
+      JSON.stringify({ dependencies: { "com.tunasync.unity-mcp": { version: "2.6.10" } } }, null, 2),
+    );
+    fs.mkdirSync(path.join(at("managed"), "Packages", "com.tunasync.unity-mcp", "Editor"), { recursive: true });
+    fs.writeFileSync(
+      path.join(at("managed"), "Packages", "com.tunasync.unity-mcp", "Editor", "TunaSync.UnityMCP.Editor.asmdef"),
+      "{}",
+    );
+    const managedSweep = mod.detectExisting(at("managed"));
+    const managedRow = managedSweep.asmdefs.find((row) => row.source === "tunasync");
+    check("Packages/ 下的 asmdef 记为 packages", managedRow?.road === "packages", managedRow?.road ?? "none");
+    check("并记住所属包名", managedRow?.package === "com.tunasync.unity-mcp", managedRow?.package ?? "none");
+    const managedReport = mod.doctor({ projectPath: at("managed") });
+    const managed = managedReport.rows.find((entry) => entry.id === "tunasync");
+    check("doctor 不再把它当裸拷", managed?.status === "installed", managed?.status);
+    check("doctor 不用「删目录」措辞", !/删目录/.test(managed?.detail ?? ""), managed?.detail ?? "");
+    check("doctor 从 vpm-manifest 读出解析版本", managed?.version === "2.6.10", managed?.version ?? "null");
+
+    // ── 13. an absent bridge must not render vundefined ────────────────────
+    const absentRow = managedReport.rows.find((entry) => entry.id === "dpwgc");
+    check("未装的桥 version 是 null 不是 undefined", absentRow?.version === null, String(absentRow?.version));
+    check("未装的桥渲染成「未装」", /未装/.test(mod.renderDoctor(managedReport)));
+    check("报告里不出现 vundefined", !/vundefined/.test(mod.renderDoctor(managedReport)));
   } finally {
     cleanup();
   }
