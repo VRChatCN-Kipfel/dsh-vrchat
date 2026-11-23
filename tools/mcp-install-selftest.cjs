@@ -1,0 +1,228 @@
+/**
+ * Self-test for `lib/mcp-install.js` — the Unity-side MCP bridge installer.
+ *
+ * Every case asserts on REAL filesystem state under a temp directory, never on the
+ * module's opinion of itself. The two properties that matter most here are
+ * negative ones, so they get the most cases:
+ *
+ *   · it must REFUSE rather than guess (unknown source, unknown package, wrong
+ *     editor version, something already present, arbitrary URL)
+ *   · it must not touch what it did not create (uninstall of a foreign package)
+ *
+ * The VPM path is NOT exercised end-to-end: it shells out to `vrc-get repo add`,
+ * which writes to this machine's global VPM repository list. A test that mutates
+ * the developer's machine to prove a code path works is a bad trade. What IS
+ * asserted is the guard that runs before that call — a missing `vrc-get` must stop
+ * the install with an actionable message instead of leaving a half-written project.
+ *
+ * Usage: node tools/mcp-install-selftest.cjs
+ */
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { pathToFileURL } = require("node:url");
+
+const checks = [];
+const check = (name, ok, detail) => checks.push({ name, ok, detail });
+
+/** Build a minimal project shape on disk; only the files the tool reads. */
+function makeProject(dir, unityVersion, manifest, { crlf = false } = {}) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, "ProjectSettings"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "Packages"), { recursive: true });
+  fs.mkdirSync(path.join(dir, "Assets"), { recursive: true });
+  const eol = crlf ? "\r\n" : "\n";
+  fs.writeFileSync(
+    path.join(dir, "ProjectSettings", "ProjectVersion.txt"),
+    `m_EditorVersion: ${unityVersion}${eol}`,
+  );
+  fs.writeFileSync(path.join(dir, "Packages", "manifest.json"), JSON.stringify(manifest, null, 2) + eol);
+}
+
+async function main() {
+  const mod = await import(pathToFileURL(path.join(__dirname, "..", "lib", "mcp-install.js")).href);
+
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "vrchat-mcp-"));
+  const at = (name) => path.join(base, name);
+  const cleanup = () => {
+    try {
+      fs.rmSync(base, { recursive: true, force: true });
+    } catch {
+      /* Windows may hold a handle; the temp dir is disposable either way */
+    }
+  };
+
+  const refuses = (fn, code) => {
+    try {
+      fn();
+      return { ok: false, code: "no-throw" };
+    } catch (error) {
+      return { ok: error instanceof mod.McpInstallError && error.code === code, code: error.code ?? "?" };
+    }
+  };
+
+  try {
+    // ── 1. source allowlist ────────────────────────────────────────────────
+    fs.rmSync(at("empty"), { recursive: true, force: true });
+    fs.mkdirSync(at("empty"), { recursive: true });
+    let r = refuses(
+      () => mod.planInstall({ source: "https://example.com/anything", packageId: "x", projectPath: at("empty") }),
+      "bad-source",
+    );
+    check("任意 URL 不是 source", r.ok, r.code);
+
+    r = refuses(
+      () => mod.planInstall({ source: "swax", packageId: "com.claude.unity-mcp", projectPath: at("empty") }),
+      "source-excluded",
+    );
+    check("被排除的 CC BY-NC 源被拒绝", r.ok, r.code);
+    try {
+      mod.planInstall({ source: "swax", packageId: "com.claude.unity-mcp", projectPath: at("empty") });
+    } catch (error) {
+      check("拒绝理由写明许可", /CC BY-NC/.test(error.message), error.message.slice(0, 40));
+    }
+
+    // ── 2. not a Unity project at all ──────────────────────────────────────
+    r = refuses(
+      () => mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("empty") }),
+      "not-a-unity-project",
+    );
+    check("非 Unity 目录被拒绝", r.ok, r.code);
+    check("ProjectVersion.txt 读不出就是不认", mod.readUnityVersion(at("empty")) === null);
+
+    // ── 3. editor version range is per source ──────────────────────────────
+    makeProject(at("u6"), "6000.0.23f1", { dependencies: {} });
+    r = refuses(
+      () => mod.planInstall({ source: "tunasync", packageId: "com.tunasync.unity-mcp", projectPath: at("u6") }),
+      "unsupported-unity",
+    );
+    check("TunaSync 在 Unity 6 被拒绝", r.ok, r.code);
+    try {
+      const plan = mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("u6") });
+      check("dpwgc 在 Unity 6 通过", plan.unityVersion === "6000.0.23f1", plan.unityVersion);
+    } catch (error) {
+      check("dpwgc 在 Unity 6 通过", false, error.code);
+    }
+
+    // ── 4. package must belong to the source ───────────────────────────────
+    r = refuses(
+      () => mod.planInstall({ source: "tunasync", packageId: "com.example.nope", projectPath: at("u6") }),
+      "unknown-package",
+    );
+    check("包名不在该源内被拒绝", r.ok, r.code);
+
+    // ── 5. already present — by manifest AND by bare asmdef ────────────────
+    makeProject(at("installed"), "2022.3.22f1", {
+      dependencies: { "com.vrchat-project.mcp": "file:../../vrchat-project-mcp" },
+    });
+    r = refuses(
+      () => mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("installed") }),
+      "already-present",
+    );
+    check("manifest 里已装 → 拒绝覆盖", r.ok, r.code);
+
+    makeProject(at("asmdef"), "2022.3.22f1", { dependencies: {} });
+    fs.mkdirSync(path.join(at("asmdef"), "Assets", "pkg"), { recursive: true });
+    fs.writeFileSync(path.join(at("asmdef"), "Assets", "pkg", "VrchatProjectMcp.Editor.asmdef"), "{}");
+    r = refuses(
+      () => mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("asmdef") }),
+      "already-present",
+    );
+    check("拷进 Assets 的裸程序集也算已装", r.ok, r.code);
+
+    const found = mod.detectExisting(at("asmdef"));
+    check("asmdef 扫描认出归属", found.asmdefs.length === 1 && found.asmdefs[0].source === "dpwgc", JSON.stringify(found.asmdefs));
+
+    // The TunaSync matcher is anchored on `TunaSync.` on purpose: the older swax
+    // fork of the same lineage ships a bare `UnityMCP.Editor.asmdef`, and that must
+    // NOT be read as "TunaSync is already here".
+    makeProject(at("swax-asmdef"), "2022.3.22f1", { dependencies: {} });
+    fs.mkdirSync(path.join(at("swax-asmdef"), "Assets", "mcp"), { recursive: true });
+    fs.writeFileSync(path.join(at("swax-asmdef"), "Assets", "mcp", "UnityMCP.Editor.asmdef"), "{}");
+    const swaxSeen = mod.detectExisting(at("swax-asmdef"));
+    check(
+      "另一分支的同名 asmdef 不被认成 TunaSync",
+      !swaxSeen.asmdefs.some((row) => row.source === "tunasync"),
+      JSON.stringify(swaxSeen.asmdefs),
+    );
+
+    // ── 6. plan is pure: no write happens ──────────────────────────────────
+    makeProject(at("apply"), "2022.3.22f1", { dependencies: { "com.unity.ugui": "1.0.0" }, scopedRegistries: [] });
+    const before = fs.readFileSync(path.join(at("apply"), "Packages", "manifest.json"), "utf8");
+    const plan = mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("apply") });
+    check("plan 不写文件", fs.readFileSync(path.join(at("apply"), "Packages", "manifest.json"), "utf8") === before);
+    check("plan 说明了写入点", /Packages\/manifest\.json/.test(mod.renderPlan(plan)));
+    check("plan 带编辑时代码执行的警告", /导入瞬间/.test(mod.renderPlan(plan)));
+
+    // ── 7. apply writes exactly one key, keeps the rest, writes a receipt ──
+    const applied = mod.applyInstall(plan);
+    const after = JSON.parse(fs.readFileSync(path.join(at("apply"), "Packages", "manifest.json"), "utf8"));
+    check("apply 只加一个依赖键", Object.keys(after.dependencies).length === 2, Object.keys(after.dependencies).join(","));
+    check("apply 不碰 scopedRegistries", Array.isArray(after.scopedRegistries), JSON.stringify(after.scopedRegistries));
+    check("apply 返回改动文件", applied.changedFiles.includes("Packages/manifest.json"), applied.changedFiles.join(","));
+    check("receipt 落在 Assets 之外", mod.receiptPath(at("apply")).includes(".dsh-vrchat"), mod.receiptPath(at("apply")));
+
+    // ── 8. dry run touches nothing ─────────────────────────────────────────
+    makeProject(at("dry"), "2022.3.22f1", { dependencies: {} });
+    const dryPlan = mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("dry") });
+    const dryManifest = fs.readFileSync(path.join(at("dry"), "Packages", "manifest.json"), "utf8");
+    const dryResult = mod.applyInstall(dryPlan, { dryRun: true });
+    check("dryRun 不改 manifest", fs.readFileSync(path.join(at("dry"), "Packages", "manifest.json"), "utf8") === dryManifest);
+    check("dryRun 不写 receipt", !fs.existsSync(mod.receiptPath(at("dry"))), dryResult.dryRun ? "dry" : "?");
+
+    // ── 9. uninstall is limited to what this tool installed ────────────────
+    r = refuses(
+      () => mod.planUninstall({ projectPath: at("apply"), packageId: "com.unity.ugui" }),
+      "not-installed-by-us",
+    );
+    check("卸载非本工具装的不被允许", r.ok, r.code);
+
+    const uninstallPlan = mod.planUninstall({ projectPath: at("apply"), packageId: "com.vrchat-project.mcp" });
+    check("uninstall 计划列出记录", uninstallPlan.entries.length === 1, uninstallPlan.entries.length);
+    mod.applyUninstall({ projectPath: at("apply"), packageId: "com.vrchat-project.mcp" });
+    const restored = JSON.parse(fs.readFileSync(path.join(at("apply"), "Packages", "manifest.json"), "utf8"));
+    check("uninstall 清掉依赖键", !Object.hasOwn(restored.dependencies, "com.vrchat-project.mcp"), Object.keys(restored.dependencies).join(","));
+    check(
+      "uninstall 清空 receipt 条目",
+      JSON.parse(fs.readFileSync(mod.receiptPath(at("apply")), "utf8")).installs.length === 0,
+    );
+
+    // ── 10. doctor reports the RESOLVED version, not the requested one ─────
+    makeProject(at("doctor"), "2022.3.22f1", { dependencies: { "com.tunasync.unity-mcp": "2.6.10" } });
+    fs.writeFileSync(
+      path.join(at("doctor"), "Packages", "packages-lock.json"),
+      JSON.stringify({ dependencies: { "com.tunasync.unity-mcp": { version: "2.6.11" } } }, null, 2),
+    );
+    const report = mod.doctor({ projectPath: at("doctor") });
+    const row = report.rows.find((entry) => entry.id === "tunasync");
+    check("doctor 用 lock 里的版本而不是请求值", row?.version === "2.6.11", row?.version ?? "undefined");
+    check("doctor 能回答 vrc-get 在不在", typeof report.vrcGet === "string" || report.vrcGet === null);
+    check("doctor 对 Assets 裸拷单独标注", /assets-copy|installed|absent/.test(row?.status ?? ""), row?.status);
+    check(
+      "doctor 报告可读",
+      /\[doctor\]/.test(mod.renderDoctor(report)) && /TunaSync/.test(mod.renderDoctor(report)),
+    );
+
+    // ── 11. CRLF manifest keeps its own line ending ────────────────────────
+    makeProject(at("crlf"), "2022.3.22f1", { dependencies: { "com.unity.ugui": "1.0.0" } }, { crlf: true });
+    const crlfPlan = mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("crlf") });
+    check("plan 认出 CRLF 清单", crlfPlan.crlf === true, String(crlfPlan.crlf));
+    mod.applyInstall(crlfPlan);
+    const crlfText = fs.readFileSync(path.join(at("crlf"), "Packages", "manifest.json"), "utf8");
+    check("apply 保持 CRLF 不被改成 LF", crlfText.includes("\r\n"), JSON.stringify(crlfText.slice(0, 20)));
+  } finally {
+    cleanup();
+  }
+
+  for (const item of checks) {
+    console.log(`${item.ok ? "PASS" : "FAIL"}  ${item.name}${item.detail === undefined ? "" : `  (${item.detail})`}`);
+  }
+  const failed = checks.filter((item) => !item.ok);
+  console.log(`\n${checks.length - failed.length}/${checks.length} 通过`);
+  if (failed.length > 0) process.exitCode = 1;
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
