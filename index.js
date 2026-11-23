@@ -641,6 +641,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute(args, exec) {
         const query = typeof args?.query === "string" ? args.query.trim() : "";
         if (query.length === 0) throw new Error("vrchat_kb requires a non-empty query");
@@ -742,6 +744,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute(args, exec) {
         const pattern = typeof args?.pattern === "string" ? args.pattern.trim() : "";
         if (pattern.length === 0) throw new Error("vrchat_kb_grep requires a non-empty pattern");
@@ -815,6 +819,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute(args, exec) {
         const filePath = typeof args?.file_path === "string" ? args.file_path.trim() : "";
         if (filePath.length === 0) throw new Error("vrchat_kb_read requires a non-empty file_path");
@@ -887,6 +893,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute(args) {
         const query = typeof args?.query === "string" ? args.query.trim() : "";
         if (query.length === 0) throw new Error("vrchat_kb_api requires a non-empty query");
@@ -991,6 +999,13 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
+      // 唯一声明超时的工具：它 spawn 一个 pwsh 子进程，而 runPwshJson 真的监听
+      // exec.signal 并 kill 子进程，所以协作式超时在这里确实能生效。
+      // 其余工具走同步 IO，事件循环被阻塞，定时器不会按时触发——给它们声明
+      // 超时只会把一次成功的调用报成 timed out。
+      timeoutMs: 30000,
       async execute(args, exec) {
         // Runs `pwsh` DIRECTLY rather than through the `shell` service.
         //
@@ -1218,6 +1233,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute(args) {
         const store = storeFor();
         if (store.corpusRoot === null) {
@@ -1300,6 +1317,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute() {
         const store = storeFor();
         const text = describeLibraries({
@@ -1481,6 +1500,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只读：只报告不改文件，可与其它调用并行。
+      isConcurrencySafe: () => true,
       async execute(args, exec) {
         const requested = Array.isArray(args?.paths) ? args.paths.filter((p) => typeof p === "string" && p.trim() !== "") : [];
         if (requested.length === 0) throw new Error("vrchat_kb_scan requires at least one path");
@@ -1757,6 +1778,8 @@ function apply(ctx, config) {
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
+      // 只有两个只读动作可并行；apply / uninstall 写文件，必须独占。
+      isConcurrencySafe: (args) => args?.action === "plan" || args?.action === "doctor",
       async execute(args, exec) {
         const action = typeof args?.action === "string" ? args.action.trim() : "";
         const projectPath = typeof args?.projectPath === "string" ? args.projectPath.trim() : "";
