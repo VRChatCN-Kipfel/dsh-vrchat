@@ -22,7 +22,12 @@ const source = fs.readFileSync(path.join(root, "index.js"), "utf8");
 
 /** Split index.js into per-tool blocks by the `name: "..."` marker. */
 function toolBlocks(text) {
-  const markers = [...text.matchAll(/name:\s*"(vrchat_kb[a-z_]*)"\s*,\s*\n\s*description:/g)];
+  // The prefixes are listed explicitly rather than matched as "any identifier":
+  // the `/vrchat` command block has the same `name:` + `description:` shape, so a
+  // loose pattern would count the command as a tool. Adding a tool under a new
+  // prefix therefore means adding that prefix here — which is the point, because a
+  // tool nobody had to declare is a tool whose dependencies nobody asserted.
+  const markers = [...text.matchAll(/name:\s*"((?:vrchat_kb|install_mcp)[a-z_]*)"\s*,\s*\n\s*description:/g)];
   const blocks = new Map();
   for (let index = 0; index < markers.length; index++) {
     const start = markers[index].index;
@@ -63,6 +68,9 @@ const EXPECTED = {
   // corpus guarantees above do not apply — but it must still be listed here, or a
   // tool added later could slip in without any dependency assertion at all.
   vrchat_kb_project_new: "none",
+  // Installs / inspects a Unity-side MCP bridge. Same class as the above: it reads
+  // the corpus not at all, and says so explicitly rather than by omission.
+  install_mcp: "none",
 };
 
 // Derived from EXPECTED, not a literal: a hardcoded count turns "a tool was added

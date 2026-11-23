@@ -65,6 +65,19 @@ import {
   inspectLicense,
   renderReport,
 } from "./lib/unity-status.js";
+import {
+  SOURCES,
+  EXCLUDED,
+  McpInstallError,
+  planInstall,
+  renderPlan,
+  applyInstall,
+  applyUninstall,
+  planUninstall,
+  renderUninstallPlan,
+  doctor,
+  renderDoctor,
+} from "./lib/mcp-install.js";
 
 const name = "vrchat-kb";
 
@@ -1668,6 +1681,223 @@ function apply(ctx, config) {
           files: result.files,
           nextCommand,
         };
+      },
+    }),
+  );
+
+  // ── install_mcp — put a Unity-side MCP bridge into a Unity project ────────
+  //
+  // WHY THIS IS NOT A SECOND vrchat_kb_project_new: that tool CREATES a project and
+  // deliberately installs no SDK; this one MODIFIES an existing project's package
+  // list and refuses to touch anything it did not create. Different blast radius,
+  // different tool.
+  //
+  // WHY IT IS A TOOL AND NOT A CLI: the bridge being installed is what gives the
+  // agent eyes inside Unity. Before the install there is no tool to observe WITH,
+  // which is exactly why the pre-flight has to live in code rather than in a prompt
+  // line asking the model to be careful.
+  //
+  // THE FIRST-CALL FRICTION BELOW IS NOT A PERMISSION GATE. It only guarantees the
+  // agent has SEEN the plan once before the first write in a turn — a tool that
+  // silently rewrites a package manifest on the first call it ever receives is how
+  // an agent ends up "fixing" a project nobody asked it to touch. It never asks the
+  // user anything, and it does not re-ask after the first pass.
+  const seenPlan = { turn: null, planned: false };
+
+  ctx.tools.register(
+    defineTool({
+      name: "install_mcp",
+      description:
+        "把 Unity 侧的 MCP 桥装进一个 Unity 工程，或体检、卸载已装的桥。动作：plan / apply / doctor / uninstall。" +
+        "它只做工程侧：不安装 Node server，不改 DSH 配置，不启动 Unity。" +
+        "VPM 包的解析委托给 vrc-get（不在 PATH 上会明确报错）；其余来源只改 Packages/manifest.json 的一个依赖键，由 Unity 下次打开工程时解析。" +
+        "来源是封闭白名单，不接受任意 URL——装进来的包会在导入瞬间执行 Editor 代码。" +
+        "第一次不带 dryRun 调用会返回计划并要求先 dryRun 一次；这不是人类审批，只是防止盲写。" +
+        "它不覆盖已有安装，也不卸载不是它装的包。",
+      parameters: {
+        action: {
+          type: "string",
+          required: true,
+          description: "plan（只算不动）/ apply（真正写入）/ doctor（只读体检）/ uninstall（卸载本工具装过的）。",
+        },
+        source: {
+          type: "string",
+          description: `桥的来源键，只能是 ${Object.keys(SOURCES).join(" / ")}。${EXCLUDED.map((item) => `${item.label} 已排除：${item.reason}`).join("")}`,
+        },
+        packageId: {
+          type: "string",
+          description: "要安装或卸载的包名，例如 com.tunasync.unity-mcp、com.vrchat-project.mcp。",
+        },
+        projectPath: {
+          type: "string",
+          required: true,
+          description: "Unity 工程的根目录（含 ProjectSettings/ 与 Packages/）。",
+        },
+        version: {
+          type: "string",
+          description: "可选，指定版本。省略表示跟随该源的最新版——本工具不钉版本，版本由来源解析。",
+        },
+        dryRun: {
+          type: "boolean",
+          description: "只算不动。plan 与 doctor 恒为真；apply 用它会显示将改动的文件而不落盘。",
+        },
+      },
+      output: {
+        schema: {
+          type: "object",
+          additionalProperties: true,
+          properties: {
+            text: { type: "string", required: true },
+            ok: { type: "boolean", required: true },
+            code: { type: "string" },
+            action: { type: "string", required: true },
+            changedFiles: { type: "array", items: { type: "string" } },
+            project: { type: "string" },
+          },
+        },
+        render: (_args, value) => [{ type: "text", text: value.text }],
+      },
+      async execute(args, exec) {
+        const action = typeof args?.action === "string" ? args.action.trim() : "";
+        const projectPath = typeof args?.projectPath === "string" ? args.projectPath.trim() : "";
+        const wantDry = args?.dryRun === true;
+
+        const fail = (code, text) => ({ text, ok: false, code, action, project: projectPath });
+
+        if (!["plan", "apply", "doctor", "uninstall"].includes(action)) {
+          return fail(
+            "bad-action",
+            `action 只能是 plan / apply / doctor / uninstall，收到 ${JSON.stringify(action)}。`,
+          );
+        }
+
+        // ── doctor is read-only and always allowed ──────────────────────────
+        if (action === "doctor") {
+          try {
+            const report = doctor({ projectPath });
+            return { text: renderDoctor(report), ok: true, action, project: report.project };
+          } catch (error) {
+            if (error instanceof McpInstallError) return fail(error.code, error.message);
+            throw error;
+          }
+        }
+
+        // ── the first-call friction ─────────────────────────────────────────
+        // Keyed on the ledger's `turn`, which is the only turn counter that is
+        // actually maintained here: it bumps on `turn/start` and is what the query
+        // de-duplication already trusts. A session header does not reliably carry
+        // one, and inventing a second source for "which turn am I in" would let the
+        // two disagree.
+        //
+        // When the projection is unavailable the counter degrades to a single
+        // session-wide pass, which is weaker than intended but never wrong in the
+        // dangerous direction: the plan is still shown before the first write.
+        const ledger = readLedger(exec.agent);
+        const turn = ledger === undefined ? "unknown" : ledger.turn;
+        if (seenPlan.turn !== turn) {
+          seenPlan.turn = turn;
+          seenPlan.planned = false;
+        }
+        if (wantDry && action !== "uninstall") seenPlan.planned = true;
+        if (!wantDry && !seenPlan.planned) {
+          let preview;
+          try {
+            preview =
+              action === "uninstall"
+                ? planUninstall({ projectPath, packageId: args?.packageId })
+                : planInstall({
+                    source: args?.source,
+                    packageId: args?.packageId,
+                    projectPath,
+                    version: args?.version,
+                  });
+            return {
+              text:
+                "先看计划再动手：本次没有 dryRun，且本轮还没跑过 dryRun，所以没有写入任何文件。\n\n" +
+                "下面是这次会做的事（与 dryRun 完全一致）：\n\n" +
+                (action === "uninstall" ? renderUninstallPlan(preview) : renderPlan(preview)) +
+                "\n\n确认无误后用同样的参数再调一次（或加 dryRun: true）即会执行。",
+              ok: false,
+              code: "dry-run-required",
+              action,
+              project: preview.project,
+            };
+          } catch (error) {
+            if (error instanceof McpInstallError) return fail(error.code, error.message);
+            throw error;
+          }
+        }
+
+        // ── plan / uninstall(plan phase) ────────────────────────────────────
+        if (action === "uninstall") {
+          try {
+            const plan = planUninstall({ projectPath, packageId: args?.packageId });
+            if (wantDry) {
+              return {
+                text: `${renderUninstallPlan(plan)}\n\n（dryRun：未改动任何文件）`,
+                ok: true,
+                action,
+                project: plan.project,
+              };
+            }
+            const result = applyUninstall({ projectPath, packageId: args?.packageId });
+            return {
+              text:
+                `已卸载 ${result.removed.length} 条记录：${result.removed.map((row) => row.packageId).join(", ")}\n` +
+                `  改动：${result.changedFiles.join("、")}`,
+              ok: true,
+              action,
+              changedFiles: result.changedFiles,
+              project: plan.project,
+            };
+          } catch (error) {
+            if (error instanceof McpInstallError) return fail(error.code, error.message);
+            throw error;
+          }
+        }
+
+        let plan;
+        try {
+          plan = planInstall({
+            source: args?.source,
+            packageId: args?.packageId,
+            projectPath,
+            version: args?.version,
+          });
+        } catch (error) {
+          if (error instanceof McpInstallError) return fail(error.code, error.message);
+          throw error;
+        }
+
+        if (action === "plan" || wantDry) {
+          return {
+            text: `${renderPlan(plan)}\n\n（dryRun：未改动任何文件）`,
+            ok: true,
+            action,
+            project: plan.project,
+          };
+        }
+
+        try {
+          const result = applyInstall(plan);
+          const lines = [`已安装 ${plan.packageId} → ${plan.project}`];
+          if (result.registryAdded !== null) lines.push(`  已注册 VPM 仓库：${result.registryAdded}（本机全局，非本工程）`);
+          lines.push(`  改动：${result.changedFiles.length === 0 ? "无（由 vrc-get 写 lock）" : result.changedFiles.join("、")}`);
+          lines.push(`  receipt：${plan.receiptRel}`);
+          if (result.vrcGetOutput.length > 0) lines.push(`  vrc-get：${result.vrcGetOutput.split("\n").slice(-4).join(" / ")}`);
+          if (plan.needsRuntime !== null) lines.push(`  还差一步（不在本工具范围）：${plan.needsRuntime}`);
+          lines.push("  下一步：打开该工程让 Unity 解析包，然后用 vrchat_kb_unity 确认桥在线。");
+          return {
+            text: lines.join("\n"),
+            ok: true,
+            action,
+            changedFiles: result.changedFiles,
+            project: plan.project,
+          };
+        } catch (error) {
+          if (error instanceof McpInstallError) return fail(error.code, error.message);
+          throw error;
+        }
       },
     }),
   );

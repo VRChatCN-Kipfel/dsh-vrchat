@@ -5,7 +5,10 @@ const path = require("node:path");
 const root = path.join(__dirname, "..");
 const index = fs.readFileSync(path.join(root, "index.js"), "utf8");
 
-const tools = [...index.matchAll(/name:\s*"(vrchat_kb[a-z_]*)"/g)].map((m) => m[1]);
+// Both prefixes, because the tool set is no longer only the `vrchat_kb_*` family:
+// `install_mcp` acts on a Unity project rather than on the corpus, and a summariser
+// that silently under-counts is worse than one that omits a line.
+const tools = [...index.matchAll(/name:\s*"((?:vrchat_kb|install_mcp)[a-z_]*)"\s*,\s*\n\s*description:/g)].map((m) => m[1]);
 console.log(`工具 (${tools.length}):`);
 for (const tool of tools) console.log(`  ${tool}`);
 
