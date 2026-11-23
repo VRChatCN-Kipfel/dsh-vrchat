@@ -226,6 +226,48 @@ for (const plugin of plugins) {
 }
 console.log(`standard 的插件行数: ${plugins.length}`);
 
+// ── 1a. Mount plugin management in this preset.
+//
+// The shipped `standard` preset writes `disabled: true` on this row, so the tool
+// never appears in a standard session. That is a choice made for the *default*
+// agent, not for this one, and copying it verbatim would carry the decision into a
+// preset whose author never made it.
+//
+// Dropping the flag does not open a hole. Every action of `plugin_manager`
+// — including the two read-only `list_*` actions — is gated by the plugin itself:
+// it requests `danger-full-access` or a per-call approval, and the Host either
+// grants it or the call fails with a structured permission request that names
+// `requestedMode`, `effectiveMode` and the subject. A session running below that
+// mode therefore gets a refusal it can explain to the user, which is the intended
+// behaviour: the permission system owns this gate, and a preset must not pre-empt
+// the user's choice by hiding the tool.
+//
+// The effect is cross-session by design — the tool's own description says changes
+// apply to every session in this profile. That warning is the rule text's job
+// (see content-src/), not a reason to omit the row.
+const manager = plugins.find((plugin) => plugin.id === "tool-plugin-manager");
+if (manager === undefined) {
+  // Not fatal: upstream may rename or drop the row. Saying so is better than a
+  // preset that silently lacks a capability its author believed was mounted.
+  console.log("standard 预设里没有 tool-plugin-manager 行——本次未挂载插件管理");
+} else {
+  // Written as an explicit `false`, not by deleting the key.
+  //
+  // This transform's contract is "keep every other row verbatim", so a silent
+  // key-removal is the one edit a later reader cannot see in the diff and cannot
+  // tell apart from a row that simply never had the flag. `disabled: false` states
+  // the intent in the generated patch itself.
+  //
+  // The `cordis` preset expresses this as `!!js "!ctx.get('profileContext')"`, and
+  // it is deliberately NOT copied: that expression is a no-op guard inside a
+  // profile (the value is provided at bind time and therefore always present), so
+  // copying it would import a hidden dependency on a service this preset otherwise
+  // never touches, in exchange for no behaviour change. A literal boolean keeps the
+  // row free of runtime context.
+  manager.disabled = false;
+  console.log("tool-plugin-manager → disabled: false（门交给 danger-full-access）");
+}
+
 // ── 1. Replace the persona in place, keeping the id so any editor override that
 //       targets `persona-` by id still finds it.
 const personaIndex = plugins.findIndex((plugin) => plugin.id === "persona");
