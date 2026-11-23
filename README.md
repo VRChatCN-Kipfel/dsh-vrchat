@@ -7,7 +7,7 @@
 而不是先编一个看起来合理的答案。
 
 - **数百页** VRChat 知识库，随包分发，离线可用（当前页数用 `/vrchat stats` 查）
-- **9 个工具**：查概念 / 定位行号 / 按元数据筛 / 查 Udon API 是否暴露 / 扫代码违例 / 探本机 Unity / **从零建工程**
+- **10 个工具**：查概念 / 定位行号 / 按元数据筛 / 查 Udon API 是否暴露 / 扫代码违例 / 探本机 Unity / **从零建工程** / **装 Unity 侧 MCP 桥**
 - **6 个技能**：World 设计-实施-核验流程、Avatar 审计流程、VPM 命令行、外部技能推荐表
 
 ---
@@ -48,12 +48,12 @@ npm_config_dangerously_allow_all_builds=true && dsh plugin --profile web add git
 
 ### 启用专家人设
 
-插件装好后自动生效（9 个工具随时可用），但要激活「VRChat 专家」这套人设，需要在会话里
+插件装好后自动生效（10 个工具随时可用），但要激活「VRChat 专家」这套人设，需要在会话里
 把预设切到 **「VRChat 创作模式」** —— 在会话顶部的预设选择器里选，或新建会话时选它。
 
 | 你的状态 | 能力 |
 |---|---|
-| 没选预设 | 9 个工具可用，**不占用任何 prompt 字符** |
+| 没选预设 | 10 个工具可用，**不占用任何 prompt 字符** |
 | 选了「VRChat 创作模式」 | 额外注入红线、覆盖地图、World/Avatar/Shader 全量域块，以及一整套「怎么做完一个项目」的流程（**约三万五千字符**，每轮都付） |
 
 > 具体数字每版都会变，**以 `/vrchat stats` 的实测为准**（下面就是）。
@@ -102,6 +102,7 @@ npm_config_dangerously_allow_all_builds=true && dsh plugin --profile web add git
 | 工具 | 什么时候用 |
 |---|---|
 | `vrchat_kb_project_new` | 用户说「给我做个世界」，而他手上没有工程 |
+| `install_mcp` | 要把 Unity 侧 MCP 桥装进某个工程 / 体检现行安装 / 卸载 |
 
 `vrchat_kb_project_new` 写的是 vrc-get-gui 自己用的 `Blank` 模板形态：三个目录 +
 `ProjectVersion.txt` + 两个包清单。**不联网、不启动 Unity、不装 SDK**，SDK 由下一步补：
@@ -125,6 +126,37 @@ vrc-get resolve -p "<刚建的工程>"
 > ALCOM 的「建工程」只存在于 GUI 进程内部，`vrc-get` 没有创建子命令 ——
 > 所以此前 agent 无法自己开工程。这个工具补的就是这一步。
 > 它**不伪造** `ProjectSettings.asset` / `InputManager.asset`（Unity 首次打开时生成）。
+
+#### `install_mcp`：装 Unity 侧的 MCP 桥
+
+和 `vrchat_kb_project_new` 是两件事：那个**建**工程，这个**改**已有工程的包清单。
+
+| 动作 | 做什么 |
+|---|---|
+| `plan` | 只算不动：五道预检 + 将改哪个文件 |
+| `apply` | 真正写入（首次不 `dryRun` 会先被拦下并给出计划） |
+| `doctor` | 只读体检：装了什么、解析到哪一版、有没有同名程序集 |
+| `uninstall` | 卸载**本工具装过**的包（receipt 里没有记录就拒绝） |
+
+来源是封闭白名单，**不接受任意 URL**：
+
+| `source` | 包 | 许可 | Unity |
+|---|---|---|---|
+| `tunasync` | `com.tunasync.unity-mcp` | MIT | 仅 2022.3 |
+| `dpwgc` | `com.vrchat-project.mcp` | MIT | 2022.3 与 Unity 6 |
+| ~~`swax`~~ | `swax/UnityMCP-VRC` | **CC BY-NC 4.0** | 已排除：非商业许可不进本插件 |
+
+三条边界，是设计而不是疏漏：
+
+1. **只做工程侧。** Node server、DSH 的 MCP 配置、token、端口，都不在范围。装完会告诉你还差什么。
+2. **不钉版本。** `version` 省略即跟随最新，版本交给来源解析 —— 预定义版本表会在上游发版那天变成自己的假失败。
+3. **不覆盖已有安装，也不卸载别人装的。** 已有安装由 `vrc-get upgrade` 处理；卸载只认自己写的 receipt。
+
+写入点只有一个：`Packages/manifest.json` 的一个依赖键。VPM 包由 `vrc-get` 解析（不在
+`PATH` 上会明确报错，并给出替代路线），其余来源交给 Unity 下次打开工程时解析。
+
+receipt 落在 `<工程>/.dsh-vrchat/mcp-installed.json` —— **在 `Assets/` 之外**，Unity 不会把它当资产导入。
+
 
 ### 斜杠命令：给人看的自查入口
 

@@ -660,6 +660,26 @@ README 里出现的 `6000.3.1f1` 是 Unity 6 时代的通用示例——用它�
 **两者都比"全手动"省得多：你能改 manifest，能跑 CLI。真正卡住的只有 OAuth（IvanMurzak）
 或那一记菜单点击（CoplayDev）。** 判据是**用户能不能配合**，不是哪个更"好"。
 
+#### 工具现成的桥：用 `install_mcp` 走标准步骤
+
+桥的源码本身也是做成 UPM/VPM 包在发。上面两条是"让用户从零装一套"，这一条是**工程里已经有
+包可装时的标准路径**，由本插件的 `install_mcp` 执行 —— 而不是你临时拼一条 `manifest.json` 改动：
+
+```
+install_mcp(action: "plan", source: "tunasync", packageId: "com.tunasync.unity-mcp", projectPath: <工程>)
+```
+
+四条动作：`plan` 只算不动、`apply` 真正写入、`doctor` 体检、`uninstall` 卸载。三条你会撞上的限制：
+
+1. **首次不带 `dryRun` 的写入会先被拦一次**，把计划打回来。这不是用户审批，是防你自己盲写 ——
+   用同样参数再调一次即可通过。
+2. **`source` 是封闭白名单，不接受 URL。** 装进来的包会在导入瞬间执行 Editor 代码，所以"从哪来"
+   这件事不由模型决定。`swax/UnityMCP-VRC` 因 CC BY-NC 许可**不在列表里**，别去绕。
+3. **它不覆盖已有安装，也不卸载别人装的。** 升级走 `vrc-get upgrade`；卸载只认它自己写的 receipt。
+
+⚠️ TunaSync 只支持 **2022.3**；工程是 Unity 6 时它会预检失败——这条在装之前就会报，不会等你装完才发现。
+它另需一个 Node server（`npx -y tunasync-unity-mcp`），**这部分不在工具范围**，装完它会提示还差一步。
+
 
 ### BOOTH 素材：booth-vault-toolhub
 
