@@ -155,7 +155,7 @@ async function main() {
     check("plan 带编辑时代码执行的警告", /导入瞬间/.test(mod.renderPlan(plan)));
 
     // ── 7. apply writes exactly one key, keeps the rest, writes a receipt ──
-    const applied = mod.applyInstall(plan);
+    const applied = await mod.applyInstall(plan);
     const after = JSON.parse(fs.readFileSync(path.join(at("apply"), "Packages", "manifest.json"), "utf8"));
     check("apply 只加一个依赖键", Object.keys(after.dependencies).length === 2, Object.keys(after.dependencies).join(","));
     check("apply 不碰 scopedRegistries", Array.isArray(after.scopedRegistries), JSON.stringify(after.scopedRegistries));
@@ -166,7 +166,7 @@ async function main() {
     makeProject(at("dry"), "2022.3.22f1", { dependencies: {} });
     const dryPlan = mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("dry") });
     const dryManifest = fs.readFileSync(path.join(at("dry"), "Packages", "manifest.json"), "utf8");
-    const dryResult = mod.applyInstall(dryPlan, { dryRun: true });
+    const dryResult = await mod.applyInstall(dryPlan, { dryRun: true });
     check("dryRun 不改 manifest", fs.readFileSync(path.join(at("dry"), "Packages", "manifest.json"), "utf8") === dryManifest);
     check("dryRun 不写 receipt", !fs.existsSync(mod.receiptPath(at("dry"))), dryResult.dryRun ? "dry" : "?");
 
@@ -179,7 +179,7 @@ async function main() {
 
     const uninstallPlan = mod.planUninstall({ projectPath: at("apply"), packageId: "com.vrchat-project.mcp" });
     check("uninstall 计划列出记录", uninstallPlan.entries.length === 1, uninstallPlan.entries.length);
-    mod.applyUninstall({ projectPath: at("apply"), packageId: "com.vrchat-project.mcp" });
+    await mod.applyUninstall({ projectPath: at("apply"), packageId: "com.vrchat-project.mcp" });
     const restored = JSON.parse(fs.readFileSync(path.join(at("apply"), "Packages", "manifest.json"), "utf8"));
     check("uninstall 清掉依赖键", !Object.hasOwn(restored.dependencies, "com.vrchat-project.mcp"), Object.keys(restored.dependencies).join(","));
     check(
@@ -207,7 +207,7 @@ async function main() {
     makeProject(at("crlf"), "2022.3.22f1", { dependencies: { "com.unity.ugui": "1.0.0" } }, { crlf: true });
     const crlfPlan = mod.planInstall({ source: "dpwgc", packageId: "com.vrchat-project.mcp", projectPath: at("crlf") });
     check("plan 认出 CRLF 清单", crlfPlan.crlf === true, String(crlfPlan.crlf));
-    mod.applyInstall(crlfPlan);
+    await mod.applyInstall(crlfPlan);
     const crlfText = fs.readFileSync(path.join(at("crlf"), "Packages", "manifest.json"), "utf8");
     check("apply 保持 CRLF 不被改成 LF", crlfText.includes("\r\n"), JSON.stringify(crlfText.slice(0, 20)));
 

@@ -98,12 +98,27 @@ check("timeoutMs 只声明在少数工具上", timeoutTools.length <= 2, timeout
 
 for (const tool of timeoutTools) {
   const block = blocks.get(tool) ?? "";
+  // Either the block forwards the signal itself, or the lib it calls does.
+  // `install_mcp` is the second shape: `runVrcGet` listens on the signal and
+  // kills the child, and the handler passes `exec.signal` through.
   check(
-    `${tool} 的调用链真的接 signal`,
-    /exec\.signal/.test(block),
+    `${tool} 会转发 exec.signal`,
+    /exec\.signal/.test(block) || /signal:\s*exec\?\.signal/.test(block),
     `${(block.match(/exec\.signal/g) ?? []).length} 处`,
   );
+  check(`${tool} 的 handler 是 async`, /async execute\(/.test(block));
 }
+
+// The runner that replaced `spawnSync` must still be a NON-blocking child, or the
+// timeout above goes back to being decorative.
+const lib = fs.readFileSync(path.join(root, "lib", "mcp-install.js"), "utf8");
+// Strip comments first: the doc block legitimately NAMES `spawnSync` to explain why
+// it was replaced, and a bare grep would fail on that explanation forever.
+const libCode = lib.replace(/^\s*\*.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+check("mcp-install 代码里不再有 spawnSync", !/spawnSync/.test(libCode), libCode.match(/spawnSync[\s\S]{0,20}/)?.[0] ?? "");
+check("mcp-install 用异步 spawn", /from "node:child_process"/.test(lib) && /spawn\("vrc-get"/.test(lib));
+check("runVrcGet 监听 signal 并 kill", /addEventListener\?\.?\("abort"/.test(lib) && /child\.kill\(\)/.test(lib));
+check("runVrcGet 把 signal 接到 vrc-get 子进程", /runVrcGet\([\s\S]*?,\s*signal\)/.test(lib));
 
 // The helper that made the timeout defensible must still kill the child on abort —
 // if someone rewrites it to ignore the signal, the declaration above becomes a lie.

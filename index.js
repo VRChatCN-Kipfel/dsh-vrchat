@@ -1780,6 +1780,15 @@ function apply(ctx, config) {
       },
       // 只有两个只读动作可并行；apply / uninstall 写文件，必须独占。
       isConcurrencySafe: (args) => args?.action === "plan" || args?.action === "doctor",
+      // Now a real deadline. `apply` / `uninstall` shell out to `vrc-get`, which
+      // reaches the network; `runVrcGet` awaits a spawned child and listens on
+      // `exec.signal`, so the timeout policy can actually cut it. This was a lie
+      // while the call was `spawnSync` — a blocked event loop cannot run a timer.
+      //
+      // 120 s: a cold VPM index plus a first-time package download fits inside it
+      // with room to spare, and it is the same ceiling `libreoffice-kit` uses for
+      // its own external-process tools.
+      timeoutMs: 120000,
       async execute(args, exec) {
         const action = typeof args?.action === "string" ? args.action.trim() : "";
         const projectPath = typeof args?.projectPath === "string" ? args.projectPath.trim() : "";
@@ -1863,7 +1872,11 @@ function apply(ctx, config) {
                 project: plan.project,
               };
             }
-            const result = applyUninstall({ projectPath, packageId: args?.packageId });
+            const result = await applyUninstall({
+              projectPath,
+              packageId: args?.packageId,
+              signal: exec?.signal,
+            });
             return {
               text:
                 `已卸载 ${result.removed.length} 条记录：${result.removed.map((row) => row.packageId).join(", ")}\n` +
@@ -1902,7 +1915,7 @@ function apply(ctx, config) {
         }
 
         try {
-          const result = applyInstall(plan);
+          const result = await applyInstall(plan, { signal: exec?.signal });
           const lines = [`已安装 ${plan.packageId} → ${plan.project}`];
           if (result.registryAdded !== null) lines.push(`  已注册 VPM 仓库：${result.registryAdded}（本机全局，非本工程）`);
           lines.push(`  改动：${result.changedFiles.length === 0 ? "无（由 vrc-get 写 lock）" : result.changedFiles.join("、")}`);
