@@ -24,7 +24,7 @@
 
 | 行 | tier | 作用 | 何时 |
 |---|---|---|---|
-| `vrchat-kb` | `lite` | 注册 8 个工具 + `/vrchat` 命令。**不注入任何 prompt 文本** | 任何会话，常驻 |
+| `vrchat-kb` | `lite` | 注册 10 个工具 + `/vrchat` 命令。**不注入任何 prompt 文本** | 任何会话，常驻 |
 | `preset-vrchat` | `preset` | 完整 agent + VRChat persona + 知识库 + 技能 | 用户选用 VRChat 预设时 |
 
 **工具不门控，注入门控。** 常驻行让任何会话都能向知识库提问；它不注入，是因为「VRChat
@@ -40,9 +40,14 @@
 
 | 位置 | 内容 | 规模 |
 |---|---|---|
-| persona `prefix`（order 0） | 专家身份 / 领域事实 / 域边界 / 工具索引 | 10,835 字符 ≈ 4.5–6.9k tok |
-| persona `suffix`（order 10200） | 10 条红线 + World/Avatar/Shader 全量域块 | 7,964 字符 ≈ 2.7–3.9k tok |
-| `vrchat-kb` section（order 640） | **只有状态标注 + 分流指引**，551 字符 | ≈ 0.2k tok |
+| persona `prefix`（order 0） | 专家身份 / 领域事实 / 域边界 / 工具索引 | 见下 |
+| persona `suffix`（order 10200） | 10 条红线 + World/Avatar/Shader 全量域块 | 见下 |
+| `vrchat-kb` section（order 640） | **只有状态标注 + 分流指引** | 见下 |
+
+**这三格不写数字。** 它们每一版都会变 —— prefix 随 persona 增删、suffix 随红线增删，
+数字一被复制进文档就立刻开始漂移，而漂移的文档比没有数字更误导：读者会以为那是当前值。
+权威值只能取构建现场：`node tools/report-persona-cost.cjs`（离线）或会话里的 `/vrchat stats`
+（含 router 估算与真实注入量）。
 
 关键决定：**order 640 的 section 不复制红线。**
 
@@ -88,7 +93,7 @@
 
 ---
 
-## 4. 八件工具各自解决一个具体的失败
+## 4. 十个工具各自解决一个具体的失败
 
 | 工具 | 解决什么 |
 |---|---|
@@ -100,6 +105,14 @@
 | `vrchat_kb_list` | 报告已加载的库、页数、分类与可信度分布、draft/deprecated 计数 |
 | `vrchat_kb_unity` | Unity 运行时状态：进程、项目归属、编辑器版本、lockfile、**许可证剩余天数**、疑似 MCP 端口 |
 | `vrchat_kb_scan` | 扫描产出代码的硬约束违例。**是报告不是判决** |
+| `vrchat_kb_project_new` | 从零写一个最小 Unity 工程骨架。只写文件，不装 SDK |
+| `install_mcp` | 把 Unity 侧 MCP 桥装进**已有**工程 / 体检 / 卸载 |
+
+前八件读知识库与运行时状态；后两件动磁盘。`install_mcp` 和 `vrchat_kb_project_new` 是
+两种不同的爆炸半径：那个**建**工程，这个**改**已有工程的包清单，且只改一个依赖键。
+
+`install_mcp` 的四条动作（`plan` / `apply` / `doctor` / `uninstall`）里，`doctor` 刻意
+不进首次写入的摩擦门 —— 它只读，而且要能在 Unity 关闭时用，那恰恰是装坏之后要诊断的时刻。
 
 设计上的两条硬约束：
 
@@ -186,12 +199,26 @@ dsh-vrchat/                                ← 插件仓库根
 3. 把 `persona` 就地替换成我们的（保留 id，位置不变）；
 4. 追加 `vrchat-kb-preset` 与 `vrchat-skills`；
 5. 把 `tool-skill` 的 `catalogDescriptionMaxLength` 设为 1024（仅本预设）；
-6. 断言「提供者 + 读取通道」成对存在 —— 只有 provider 没有 reader，
+6. 把 `tool-plugin-manager` 的 `disabled: true` 改为显式 `false`（见下）；
+7. 断言「提供者 + 读取通道」成对存在 —— 只有 provider 没有 reader，
    技能文件存在于磁盘但没有任何列表会提到它们，也没有任何东西能加载它们。
+
+**为什么要动 `disabled`。** shipped `standard` 预设把它写死为 `true`，那是为**默认 agent**
+做的选择，不是为本预设做的。照抄等于继承一个作者没做过的决定。改成 `false` 并不开洞：
+
+`plugin_manager` 的每一个 action（含两个只读 `list_*`）都由插件自己要求
+`danger-full-access` 或逐次审批，并在拒绝时返回结构化的权限请求（`requestedMode` /
+`effectiveMode` / subject）。权限门归权限系统管，预设不替用户预判。
+
+清单里那面 `!ctx.get('profileContext')` 来自 `cordis` 预设，**故意不抄**：它在 profile 内
+恒为真，抄过来只多一个对本文档从未触及的服务的隐藏依赖，零行为变化。
 
 两条 `!!js` 表达式必须原样保留（`tool-bash` / `tool-pwsh` 的平台门控，以及两个技能目录）。
 JSON 往返会把 tag 退化成字符串，而 `disabled: "process.platform === 'win32'"` 是真值 ——
 **两条 shell 会被同时禁用**，症状只是「agent 不能执行命令」。
+
+`disabled: false` 写成显式布尔值而不是删掉这个键：本转换的契约是「其余行原样保留」，
+静默删键是唯一一个在 diff 里看不见、且与「这行本来就没有这个字段」无法区分的改动。
 
 ---
 
