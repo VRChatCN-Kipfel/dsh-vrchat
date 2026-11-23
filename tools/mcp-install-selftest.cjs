@@ -242,6 +242,92 @@ async function main() {
     check("未装的桥 version 是 null 不是 undefined", absentRow?.version === null, String(absentRow?.version));
     check("未装的桥渲染成「未装」", /未装/.test(mod.renderDoctor(managedReport)));
     check("报告里不出现 vundefined", !/vundefined/.test(mod.renderDoctor(managedReport)));
+
+    // ── 14. receipt carries content fingerprints, and uninstall enforces them ─
+    makeProject(at("drift"), "2022.3.22f1", { dependencies: { "com.unity.ugui": "1.0.0" } });
+    const driftPlan = mod.planInstall({
+      source: "dpwgc",
+      packageId: "com.vrchat-project.mcp",
+      projectPath: at("drift"),
+    });
+    const driftApplied = await mod.applyInstall(driftPlan);
+    check(
+      "receipt 记下安装后的指纹",
+      typeof driftApplied.receipt.fingerprintAfter?.["Packages/manifest.json"] === "string",
+      JSON.stringify(driftApplied.receipt.fingerprintAfter),
+    );
+    check(
+      "receipt 记下安装前的清单指纹",
+      /^sha256:[0-9a-f]{64}$/.test(driftApplied.receipt.fingerprintBefore["Packages/manifest.json"]),
+      driftApplied.receipt.fingerprintBefore["Packages/manifest.json"].slice(0, 14),
+    );
+
+    const cleanPlan = mod.planUninstall({ projectPath: at("drift"), packageId: "com.vrchat-project.mcp" });
+    check("没被改过时 drift 为空", cleanPlan.drift.length === 0, JSON.stringify(cleanPlan.drift));
+
+    // Someone edits the manifest afterwards → uninstall must refuse, not undo them.
+    const driftManifest = path.join(at("drift"), "Packages", "manifest.json");
+    const tampered = JSON.parse(fs.readFileSync(driftManifest, "utf8"));
+    tampered.dependencies["com.someone.else"] = "file:../elsewhere";
+    fs.writeFileSync(driftManifest, JSON.stringify(tampered, null, 2) + "\n", "utf8");
+
+    const driftPlan2 = mod.planUninstall({ projectPath: at("drift"), packageId: "com.vrchat-project.mcp" });
+    check(
+      "被改过后 drift 报出该文件",
+      driftPlan2.drift.some((item) => item.file === "Packages/manifest.json"),
+      JSON.stringify(driftPlan2.drift),
+    );
+    check("卸载计划说明了拒绝理由", /撤销别人做过的/.test(mod.renderUninstallPlan(driftPlan2)));
+    const driftRefusal = await (async () => {
+      try {
+        await mod.applyUninstall({ projectPath: at("drift"), packageId: "com.vrchat-project.mcp" });
+        return { code: "no-throw" };
+      } catch (error) {
+        return { code: error.code };
+      }
+    })();
+    check("指纹不符时卸载被拒绝", driftRefusal.code === "drifted-since-install", driftRefusal.code);
+    const stillThere = JSON.parse(fs.readFileSync(driftManifest, "utf8"));
+    check(
+      "拒绝之后清单没被动过",
+      Object.hasOwn(stillThere.dependencies, "com.vrchat-project.mcp"),
+      Object.keys(stillThere.dependencies).join(","),
+    );
+
+    // A hand-written receipt with no fingerprints is `unknown`, and must still be
+    // removable — "we never recorded that" is not evidence of drift.
+    makeProject(at("legacy"), "2022.3.22f1", { dependencies: { "com.vrchat-project.mcp": "file:../../x" } });
+    const legacyAbs = mod.receiptPath(at("legacy"));
+    fs.mkdirSync(path.dirname(legacyAbs), { recursive: true });
+    fs.writeFileSync(
+      legacyAbs,
+      JSON.stringify({
+        version: 1,
+        installs: [
+          {
+            source: "dpwgc",
+            label: "VRChat Project MCP",
+            packageId: "com.vrchat-project.mcp",
+            requestedVersion: null,
+            project: at("legacy"),
+            unityVersion: "2022.3.22f1",
+            installedAt: new Date().toISOString(),
+            registryUrl: null,
+            registryAdded: null,
+            changedFiles: ["Packages/manifest.json"],
+            needsRuntime: null,
+          },
+        ],
+      }, null, 2),
+    );
+    const legacyPlan = mod.planUninstall({ projectPath: at("legacy"), packageId: "com.vrchat-project.mcp" });
+    check(
+      "老 receipt 标为 unknown 而不是通过",
+      legacyPlan.drift.some((item) => item.state === "unknown"),
+      JSON.stringify(legacyPlan.drift),
+    );
+    const legacyResult = await mod.applyUninstall({ projectPath: at("legacy"), packageId: "com.vrchat-project.mcp" });
+    check("没有指纹的老 receipt 仍可卸载", legacyResult.removed.length === 1, String(legacyResult.removed.length));
   } finally {
     cleanup();
   }
