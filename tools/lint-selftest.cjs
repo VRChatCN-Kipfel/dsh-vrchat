@@ -58,6 +58,29 @@ const FIXTURES = [
     expect: ["udon-banned-collection"],
   },
   {
+    // The fully-qualified spelling is the SAME banned constructor. This fixture was
+    // added after driving the real handler: every other collection (Dictionary,
+    // HashSet, Queue, Stack) still fired, so the hole in `List` alone stayed invisible
+    // — the tools looked like they worked.
+    name: "new System.Collections.Generic.List<int> —— 带命名空间也要报",
+    path: "Assets/Scripts/A.cs",
+    source: wrappers("void Go() { var l = new System.Collections.Generic.List<int>(); }"),
+    expect: ["udon-banned-collection"],
+  },
+  {
+    name: "全限定 Dictionary —— 命名空间前缀同样要报",
+    path: "Assets/Scripts/A.cs",
+    source: wrappers("void Go() { var d = new System.Collections.Generic.Dictionary<int, int>(); }"),
+    expect: ["udon-banned-collection"],
+  },
+  {
+    // The exemptions must survive the namespace-tolerant pattern.
+    name: "负例 · 全限定 List<ConstraintSource> 仍是例外",
+    path: "Assets/Scripts/A.cs",
+    source: wrappers("void Go() { var l = new System.Collections.Generic.List<ConstraintSource>(); }"),
+    expect: [],
+  },
+  {
     name: "LINQ .Where —— 禁用",
     path: "Assets/Scripts/A.cs",
     source: wrappers("void Go() { var r = items.Where(x => x > 0); }"),
@@ -219,7 +242,56 @@ async function main() {
 
   console.log("");
   console.log(failed === 0 ? `全部 ${FIXTURES.length} 条通过` : `${failed} / ${FIXTURES.length} 条未通过`);
-  if (failed > 0) process.exitCode = 1;
+
+  // ── coverage honesty ─────────────────────────────────────────────────────
+  //
+  // A clean scan must not read as "no problems". The rule inventory says what was
+  // checked; the blind-spot list says what was NOT — and both have to stay in the
+  // report, because the second is the one the model acts on.
+  const coverage = [];
+  const cov = (name, ok, detail) => coverage.push({ name, ok, detail });
+
+  cov("规则清单非空", inventory.length > 0, `${inventory.length} 条`);
+  cov("盲区清单非空", Array.isArray(mod.SCAN_BLIND_SPOTS) && mod.SCAN_BLIND_SPOTS.length > 0,
+    `${mod.SCAN_BLIND_SPOTS?.length ?? 0} 条`);
+  cov(
+    "每条盲区都写了「看不见什么」和「改成怎么办」",
+    (mod.SCAN_BLIND_SPOTS ?? []).every(
+      (item) => typeof item.gap === "string" && item.gap.length > 0 && typeof item.instead === "string" && item.instead.length > 0,
+    ),
+    (mod.SCAN_BLIND_SPOTS ?? []).filter((item) => !item.gap || !item.instead).map((item) => item.gap).join(" | ") || "",
+  );
+  const rendered = mod.renderBlindSpots();
+  cov("渲染行数等于盲区条数", rendered.length === (mod.SCAN_BLIND_SPOTS ?? []).length, `${rendered.length} 行`);
+  cov(
+    "每条渲染都带指向（不是只喊「不确定」）",
+    rendered.every((line) => line.includes("——")),
+    rendered.find((line) => !line.includes("——")) ?? "",
+  );
+
+  // Every implemented rule must be one the inventory naming can support: an
+  // extension-less rule would silently claim coverage of files we never open.
+  const extless = inventory.filter((rule) => !Array.isArray(rule.extensions) || rule.extensions.length === 0);
+  cov("每条规则都声明了适用扩展名", extless.length === 0, extless.map((rule) => rule.id).join(", "));
+
+  // A rule about prefabs/materials would contradict the published blind spots.
+  const claimsNonSource = inventory.filter((rule) =>
+    (rule.extensions ?? []).some((ext) => ![".cs", ".shader"].includes(ext)),
+  );
+  cov(
+    "规则不越过 .cs/.shader 边界（否则盲区清单在撒谎）",
+    claimsNonSource.length === 0,
+    claimsNonSource.map((rule) => `${rule.id}:${rule.extensions.join("/")}`).join(", "),
+  );
+
+  console.log("");
+  for (const item of coverage) {
+    console.log(`${item.ok ? "PASS" : "FAIL"}  ${item.name}${item.detail === undefined || item.detail === "" ? "" : `  (${item.detail})`}`);
+  }
+  const covFailed = coverage.filter((item) => !item.ok);
+  console.log(covFailed.length === 0 ? `覆盖声明 ${coverage.length} 条通过` : `覆盖声明 ${covFailed.length} 条未通过`);
+
+  if (failed > 0 || covFailed.length > 0) process.exitCode = 1;
 }
 
 main().catch((error) => {

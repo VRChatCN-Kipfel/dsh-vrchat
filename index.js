@@ -32,7 +32,7 @@ import z from "@deepseek-ai/schemastery";
 import { z as zod } from "zod";
 import { defineTool } from "@deepseek-ai/dsh-tools";
 import { createStore, answer, findCorpusRoot } from "./lib/search.js";
-import { lintSource, rankFindings, ruleInventory } from "./lib/lint.js";
+import { lintSource, rankFindings, ruleInventory, renderBlindSpots, SCAN_BLIND_SPOTS } from "./lib/lint.js";
 import { readPage, grepPages } from "./lib/docs.js";
 import {
   initLedger,
@@ -1566,6 +1566,15 @@ function apply(ctx, config) {
             .map((rule) => rule.id)
             .join(" / ")}`,
         );
+        // Name the blind spots instead of only disclaiming them. "报告干净不代表正确"
+        // is a sentence the model can read and still act past; "本工具看不见 Unity
+        // 场景配置，要看就进编辑器" tells it what to do next. Both lines stay, because
+        // they answer different questions: one says the report is not a verdict, the
+        // other says which verdict is still missing.
+        lines.push("");
+        lines.push("未检查（本工具看不见的，逐条列出便于你去补）：");
+        lines.push(...renderBlindSpots());
+        lines.push("");
         lines.push("这是报告不是判决：报告干净不代表实现正确，你可以出于明确的视觉/玩法目的忽略其中某几条。");
 
         return {
@@ -1574,6 +1583,7 @@ function apply(ctx, config) {
           findings: findings.map((f) => ({ ...f })),
           scanned,
           skipped,
+          blindSpots: SCAN_BLIND_SPOTS.map((item) => ({ ...item })),
         };
       },
     }),
