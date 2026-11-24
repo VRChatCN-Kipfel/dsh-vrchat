@@ -10,6 +10,11 @@
  */
 const fs = require("node:fs");
 const path = require("node:path");
+// Same host-borrowed resolution as `lib-patch-rows.cjs`: `yaml` is a declared
+// dependency of this package, but borrow it from the running install when a bare
+// checkout has not run `npm install`.
+const { loadFromHost } = require("./lib-host-require.cjs");
+const YAML = loadFromHost("yaml");
 
 async function main() {
   const targets = process.argv.slice(2);
@@ -35,24 +40,46 @@ async function main() {
   const check = (name, ok, detail) => checks.push({ name, ok, detail });
 
   /**
-   * Minimal frontmatter reader: `---` … `---` with flat `key: value` pairs.
+   * Frontmatter reader — real YAML, not a `key: value` line scanner.
    *
-   * Line endings are normalized FIRST. The upstream skills are checked out with
-   * CRLF (`2D 2D 2D 0D 0A`), so a literal `startsWith("---\n")` would report
-   * "no frontmatter" for a perfectly valid file — the same class of bug as the
-   * corpus `\r` leak: reading disk as-is instead of normalizing at the boundary.
+   * WHY IT CHANGED: the previous version matched `^key:\s*(.*)$` per line, so a block
+   * scalar (`description: |-`) yielded the two characters `|-`. One of this repo's own
+   * skills is written that way, and the check reported `description 长度适合路由 (2 字符)`
+   * plus `description 说明了何时用 (|-)` — two FAILs against a perfectly valid file.
+   *
+   * DSH itself parses frontmatter with the `yaml` package
+   * (`dsh-skill-filesystem/lib/index.js:7`), and so does `build-knowledge.mjs`. A
+   * validator that disagrees with the consumer is worse than no validator: it trains
+   * the reader to ignore its failures.
+   *
+   * Line endings are normalized FIRST. The upstream skills are checked out with CRLF
+   * (`2D 2D 2D 0D 0A`), so a literal `startsWith("---\n")` would report "no frontmatter"
+   * for a perfectly valid file — the same class of bug as the corpus `\r` leak.
+   *
+   * `yaml` is resolved from the HOST install when it is not a local dependency, the
+   * same way `lib-patch-rows.cjs` borrows it, so this stays runnable from a bare
+   * checkout.
    */
   function readFrontmatter(raw) {
     const text = raw.replace(/\r\n/g, "\n");
     if (!text.startsWith("---\n")) return null;
     const end = text.indexOf("\n---", 3);
     if (end === -1) return null;
-    const meta = {};
-    for (const line of text.slice(4, end).split("\n")) {
-      const kv = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
-      if (kv && kv[2].length > 0) meta[kv[1]] = kv[2].trim();
+    const block = text.slice(4, end);
+    try {
+      const parsed = YAML.parse(block);
+      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      const meta = {};
+      for (const [key, value] of Object.entries(parsed)) {
+        if (value === null || value === undefined) continue;
+        meta[key] = typeof value === "string" ? value.trim() : String(value);
+      }
+      return meta;
+    } catch {
+      // A genuinely malformed frontmatter should fail the checks below, not crash the
+      // runner — returning null makes "有 frontmatter" report the real problem.
+      return null;
     }
-    return meta;
   }
 
   for (const target of targets) {

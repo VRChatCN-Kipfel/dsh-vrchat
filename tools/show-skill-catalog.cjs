@@ -58,10 +58,33 @@ function discover(dir) {
 }
 
 const limit = Number(process.argv[2] ?? configuredLimit());
-const roots = [
-  ["vendor/vrchat-world-codex-skills", path.join(ROOT, "vendor", "vrchat-world-codex-skills")],
-  ["vendor/vrchat-editor-skill", path.join(ROOT, "vendor", "vrchat-editor-skill")],
-];
+// Every root the shipped `vrchat-skills` row actually mounts, read from the patch
+// rather than listed here.
+//
+// WHY READ THE PATCH: this list used to be two hardcoded entries while
+// `build-preset-plugins.mjs` mounted THREE `customSkillDirs`. The tool then printed
+// "随包技能 5 个" and omitted `vrc-get-cli` entirely — a catalogue report that
+// silently under-counts the very thing it exists to show. Same failure family as the
+// `summarize` count that said 9 tools when there were 10: a hand-kept list beside a
+// generated one.
+function mountedSkillRoots() {
+  const patch = YAML.parse(fs.readFileSync(path.join(ROOT, "cordis.patch.yml"), "utf8"), { customTags: [jsTag] });
+  const preset = patch[0].insert.find((row) => row.id === "preset-vrchat");
+  const row = preset?.config?.plugins?.find((plugin) => plugin.id === "vrchat-skills");
+  const dirs = row?.config?.customSkillDirs ?? [];
+  // The entries are `!!js` expressions resolving to absolute paths; each one ends with
+  // the project-relative directory, so take the last quoted segment.
+  return dirs
+    .map((entry) => {
+      const text = typeof entry === "string" ? entry : "";
+      const match = /new URL\('([^']+)',\s*baseUrl\)/.exec(text) ?? /new URL\("([^"]+)",\s*baseUrl\)/.exec(text);
+      return match === null ? null : match[1].replace(/\/+$/, "");
+    })
+    .filter((rel) => rel !== null)
+    .map((rel) => [rel, path.join(ROOT, rel)]);
+}
+
+const roots = mountedSkillRoots();
 
 /** Does the shipped patch still pin the default-roots switch? */
 function shipsDefaultRoots() {
