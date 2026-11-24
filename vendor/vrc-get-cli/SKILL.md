@@ -56,11 +56,66 @@ winget install anatawa12.vrc-get      # Windows（包 ID 仍是旧 org 名）
 | 给工程装一个包 | `vrc-get install <id> [version]` | [install-and-upgrade](references/install-and-upgrade.md) |
 | 升级已有的包 | `vrc-get upgrade [name] [version]` | 同上（**与 install 语义不同**） |
 | 把依赖装回 lock 状态 | `vrc-get resolve` | 同上 |
+| **新建工程后补齐 SDK** | `vrc-get resolve -p <工程>` | **必跑，见下节** |
 | 移除包 | `vrc-get remove <name>...` | 同上 |
 | 看哪些包能升 | `vrc-get outdated` | [inspect](references/inspect.md) |
 | 加/删/看仓库 | `vrc-get repo ...` | [repositories](references/repositories.md) |
 | 查工程当前状态 | `vrc-get info project` | [inspect](references/inspect.md) |
 | 把旧工程迁到 VPM | `vrc-get migrate ...` | [migrate](references/migrate.md) |
+
+## 新建工程之后必须 resolve —— 否则 Unity 打不开
+
+ALCOM / vrc-get-gui 建出来的工程**只写了「要求」，没有装「实物」**。实测（2026-11-24，
+ALCOM 新建的 World 工程，Unity 尚未打开过）：
+
+```
+Packages/vpm-manifest.json
+  { "dependencies": { "com.vrchat.worlds": { "version": "3.x" } } }   ← 只有要求
+```
+
+此时工程里**一个 VPM 包都没有**。直接开 Unity 会报缺包；ALCOM 界面上那条
+「项目所需的某些软件包未安装 / 强烈建议修复」说的就是这件事。
+
+跑一次之后才有实物与账本：
+
+```
+vrc-get resolve -p "E:\...\New Project"
+
+dependencies { com.vrchat.worlds: 3.10.6 }          ← 3.x 被解成具体版本
+locked       { com.vrchat.base:   3.10.6,           ← 传递依赖，自动带入
+               com.vrchat.worlds: 3.10.6 → base }
+Packages\com.vrchat.base\ + Packages\com.vrchat.worlds\   = 121.5 MB
+```
+
+两条容易搞错的地方：
+
+- **`dependencies` 是要求，`locked` 是已装。** 一个包在 `dependencies` 里不代表装了；
+  只有进了 `locked` 才算。ALCOM 那条警告就是拿这两个字段比出来的——而
+  **`vrc-get info project` 不打印这个比对**，它只列 `Locked` 和 `Not Locked but installed`。
+- **`ProjectSettings/Packages/com.vrchat.base/settings.json` 存在 ≠ SDK 装了。**
+  ALCOM 的模板会预置这个文件，哪怕一个包都没装。按「文件在」判断会看错。
+
+## 网络报错先试代理
+
+`vrc-get` 是 Rust + reqwest，**认 `HTTPS_PROXY`**。实测（2026-11-24，Windows）：
+
+```
+不带代理： error installing packages: error decoding response body
+          (error reading a body from connection)              ← exit 1
+带代理：   成功，3.1 秒装完
+```
+
+所以遇到 `error decoding response body`、连接重置、`000` 这类，**先设代理再重试**，
+不要当成「包不存在」或「工程坏了」：
+
+```powershell
+$env:HTTPS_PROXY = "http://127.0.0.1:7890"
+$env:HTTP_PROXY  = "http://127.0.0.1:7890"
+vrc-get resolve -p "<工程>"
+```
+
+⚠️ **同一个变量，Node 的 undici 不认。** 那一边要额外 `NODE_USE_ENV_PROXY=1`
+才生效。两套行为相反，别把一边的经验套到另一边。
 
 ## 三条最容易踩的
 

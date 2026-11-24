@@ -85,13 +85,28 @@ vrc-get info project -p "E:\MyProject" --json-format 1
 **3. `remove` 会真删。** 工程里若有人手工改过包内容，`remove` 之后找不回来。
 不确定就先 `git status` 确认工程本身在版本控制里。
 
-**4. `resolve` 会按 `Packages/packages-lock.json` 重装。** 如果有人手动改过依赖却没更新
-lock，`resolve` 会把它拉回 lock 的状态——**这正是它该做的，也是它会让你意外的原因**。
-想保留手改，就不要跑 `resolve`。
+**4. `resolve` 按 `vpm-manifest.json` 的 `locked` 段重装，不是 `packages-lock.json`。**
+
+`locked` 是 vrc-get 自己的账本，就在 `Packages/vpm-manifest.json` 里：
+
+```
+{ "dependencies": { "com.vrchat.worlds": { "version": "3.10.6" } },   ← 要求
+  "locked": { "com.vrchat.base": {...}, "com.vrchat.worlds": {...} } }  ← 已装
+```
+
+如果有人手动改过 `dependencies` 却没更新 `locked`，`resolve` 会把它拉回 `locked` 的状态
+——**这正是它该做的，也是它会让你意外的原因**。想保留手改，就不要跑 `resolve`。
+
+⚠️ **`Packages/packages-lock.json` 是 Unity（UPM）自己写的，vrc-get 不碰。** 实测：
+一个刚被 vrc-get `resolve` 过的工程，`Library/` 和 `packages-lock.json` 都还不存在
+——因为 Unity 从未打开过。把两者当成同一个锁会推出错误结论。
 
 ## 装完之后
 
-VPM 的改动落在 `Packages/manifest.json` 与 `Packages/packages-lock.json`。
-Unity 下次打开工程时会自己解析，**不需要在 Package Manager 里点任何按钮**。
+vrc-get 的改动落在 **`Packages/manifest.json`**（`install` 会写）与
+**`Packages/vpm-manifest.json`**（`resolve` / `install` 写 `dependencies` + `locked`）。
+**不会写 `packages-lock.json`**——那是 Unity 打开工程时自己生成的。
+
+Unity 下次打开工程时会自己解析 VPM 包，**不需要在 Package Manager 里点任何按钮**。
 
 如果 Unity 正开着，刷新即可；如果 Unity 没开，下次打开就是新状态。
