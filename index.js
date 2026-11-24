@@ -1097,12 +1097,21 @@ function apply(ctx, config) {
         }
 
         // Projects: the ones named on a command line, plus an optional explicit one.
+        //
+        // DEDUPE ON THE NORMALIZED PATH, not on the raw string. A real run reported the
+        // same project twice — once as `E:/<user>/...` from the editor's command line
+        // and once as `E:\<user>\...` from the caller's `projectPath` argument — and
+        // then gave the two rows different answers. One project, one row; the first
+        // sighting wins, which is the process-derived one (it carries the live PID).
         const projects = [];
         const seen = new Set();
         const addProject = (projectPath, lockedByPid) => {
-          if (projectPath === null || seen.has(projectPath)) return;
-          seen.add(projectPath);
+          if (projectPath === null) return;
           const normalized = projectPath.replace(/\\/g, "/");
+          // Trailing separators and case (Windows paths) are not identity.
+          const key = normalized.replace(/\/+$/, "").toLowerCase();
+          if (seen.has(key)) return;
+          seen.add(key);
           let editorVersion = null;
           try {
             const versionFile = join(projectPath, "ProjectSettings", "ProjectVersion.txt");
@@ -1131,14 +1140,32 @@ function apply(ctx, config) {
         }
 
         // A live lockfile names the editor pid holding a project.
+        //
+        // WHY THE ERROR IS KEPT, NOT SWALLOWED: the editor holds this file with a
+        // lock that denies even shared reads, so `readFileSync` throws EBUSY whenever
+        // the project is genuinely open. A real run against a running editor printed
+        // `锁定：未锁定` for the very project that PID 60840 was holding — the
+        // strongest possible "this project is open" signal was being rendered as its
+        // opposite. `lockedByPid` therefore stays authoritative (from the command
+        // line); a failed read becomes `openHint` evidence instead of silence.
         for (const project of projects) {
           try {
             const lockFile = join(project.path, "Temp", "UnityLockfile");
-            if (!existsSync(lockFile)) continue;
+            if (!existsSync(lockFile)) {
+              project.lockState = "absent";
+              continue;
+            }
             const pid = decodeLockfilePid(new Uint8Array(readFileSync(lockFile)));
+            project.lockState = pid === null ? "placeholder" : "pid";
             if (pid !== null) project.lockedByPid = pid;
-          } catch {
-            /* a stale or unreadable lockfile leaves the state unknown */
+          } catch (error) {
+            // EBUSY/EPERM here is the editor holding it — the file is in use.
+            const code = String(error?.code ?? "");
+            if (code === "EBUSY" || code === "EPERM" || code === "EACCES") {
+              project.lockState = "held";
+            } else {
+              project.lockState = "unknown";
+            }
           }
         }
 

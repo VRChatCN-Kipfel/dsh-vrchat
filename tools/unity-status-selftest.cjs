@@ -200,6 +200,37 @@ async function main() {
   check("报告不含凭据", !/Bearer|Authorization/.test(withEvidence));
   check("提示 unity-mcp-cli status", /unity-mcp-cli/.test(withEvidence));
 
+  // ── the lock state must not invert ──────────────────────────────────────
+  //
+  // Measured against a real running editor: `UnityLockfile` is held with a lock that
+  // denies even shared reads, so `readFileSync` throws EBUSY. The old renderer read a
+  // null PID as "未锁定" and printed exactly that for the project PID 60840 was
+  // holding — the strongest "this project is open" evidence, reported as its
+  // opposite. Each state now says only what it knows.
+  const lockVariant = (state) =>
+    mod.renderReport({
+      processes: [],
+      projects: [{ path: "D:/proj/game", editorVersion: "2022.3.22f1", lockedByPid: null, lockState: state, bridgeEvidence: [] }],
+      commandEvidence: [],
+      cliDetected: false,
+    });
+  check("lockState=held 说「有编辑器正持有」", /有编辑器正持有该工程/.test(lockVariant("held")));
+  check("lockState=held 不说「未锁定」", !/未锁定/.test(lockVariant("held")));
+  check("lockState=absent 才说「未锁定」", /未锁定（没有 Temp\/UnityLockfile）/.test(lockVariant("absent")));
+  check("lockState=placeholder 说占位", /为空（占位，尚未写入 PID）/.test(lockVariant("placeholder")));
+  check("lockState=unknown 不以猜测填充", /状态不明/.test(lockVariant("unknown")));
+  check(
+    "已知 PID 时仍优先报 PID",
+    /被 PID 200 占用/.test(
+      mod.renderReport({
+        processes: [],
+        projects: [{ path: "D:/proj/game", editorVersion: null, lockedByPid: 200, lockState: "held", bridgeEvidence: [] }],
+        commandEvidence: [],
+        cliDetected: false,
+      }),
+    ),
+  );
+
   // ── a count must be accounted for, not silently reduced ─────────────────
   //
   // A Hub spawns helper processes with no `-projectPath`. Reporting "Hub 4 个"
