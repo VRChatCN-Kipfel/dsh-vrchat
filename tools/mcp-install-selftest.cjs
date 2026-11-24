@@ -384,6 +384,74 @@ async function main() {
     // must stay honest when that changes rather than hardcoding "no overlap".
     const overlaps = mod.portRangesOverlap();
     check("区间重叠按声明值计算（当前为空）", Array.isArray(overlaps) && overlaps.length === 0, JSON.stringify(overlaps));
+
+    // ── 16. VPM: required vs installed ──────────────────────────────────────
+    //
+    // Found on a REAL ALCOM-created project: `vpm-manifest.json` carried
+    // `com.vrchat.worlds: 3.x` in `dependencies` and no `locked` at all, so Unity
+    // would refuse to open it — while the report said nothing and only counted the
+    // 36 Unity modules. ALCOM shows this as "项目所需的某些软件包未安装";
+    // `vrc-get info project` does not print it. Three states are asserted below,
+    // each one taken from a project that actually existed on this machine.
+
+    /** Build a project with a VPM manifest in a given state. */
+    const withVpm = (name, vpm, extraDir) => {
+      makeProject(at(name), "2022.3.22f1", { dependencies: {} });
+      if (vpm !== null) {
+        fs.writeFileSync(path.join(at(name), "Packages", "vpm-manifest.json"), JSON.stringify(vpm, null, 2));
+      }
+      if (extraDir !== undefined) fs.mkdirSync(path.join(at(name), "Packages", extraDir), { recursive: true });
+    };
+
+    // (a) required but not installed — the ALCOM fresh-project state
+    withVpm("vpm-missing", { dependencies: { "com.vrchat.worlds": { version: "3.x" } } });
+    const missingReport = mod.doctor({ projectPath: at("vpm-missing") });
+    check("VPM：认出 SDK 是 worlds", missingReport.vpm.sdk === "com.vrchat.worlds", String(missingReport.vpm.sdk));
+    check("VPM：未安装进 missing", missingReport.vpm.missing.includes("com.vrchat.worlds"), JSON.stringify(missingReport.vpm.missing));
+    check("VPM：resolvedVersion 是 null", missingReport.vpm.required[0]?.resolvedVersion === null, String(missingReport.vpm.required[0]?.resolvedVersion));
+    const missingText = mod.renderDoctor(missingReport);
+    check("VPM：报告说「未安装」并点出后果", /未安装（要求 3\.x）/.test(missingText) && /打开 Unity 会报缺包/.test(missingText), "");
+    check("VPM：报告给出修复命令", /vrc-get resolve -p/.test(missingText), "");
+    check(
+      "VPM：Unity 模块数与 VPM 包分清",
+      /Unity 模块\s+0 个（manifest\.json，不是 VPM 包）/.test(missingText),
+      missingText.split("\n").find((l) => l.includes("Unity 模块")) ?? "",
+    );
+
+    // (b) resolved, with a transitive dependency and a stray unlocked folder
+    withVpm(
+      "vpm-resolved",
+      {
+        dependencies: { "com.vrchat.worlds": { version: "3.10.6" } },
+        locked: {
+          "com.vrchat.base": { version: "3.10.6", dependencies: {} },
+          "com.vrchat.worlds": { version: "3.10.6", dependencies: { "com.vrchat.base": "3.10.6" } },
+        },
+      },
+      "com.somebody.else",
+    );
+    const resolvedReport = mod.doctor({ projectPath: at("vpm-resolved") });
+    check("VPM：已装读到 locked 版本", resolvedReport.vpm.required[0]?.resolvedVersion === "3.10.6", String(resolvedReport.vpm.required[0]?.resolvedVersion));
+    check("VPM：missing 为空", resolvedReport.vpm.missing.length === 0, JSON.stringify(resolvedReport.vpm.missing));
+    check("VPM：认得出随依赖带入的包", resolvedReport.vpm.transitive.includes("com.vrchat.base"), JSON.stringify(resolvedReport.vpm.transitive));
+    check("VPM：包目录在但未锁定被标出", resolvedReport.vpm.unlisted.includes("com.somebody.else"), JSON.stringify(resolvedReport.vpm.unlisted));
+    const resolvedText = mod.renderDoctor(resolvedReport);
+    check("VPM：已装时不给修复命令", !/vrc-get resolve -p/.test(resolvedText), "");
+    check("VPM：已装时标明版本", /已安装 v3\.10\.6/.test(resolvedText), "");
+    check("VPM：未锁定的包给出 vrc-get 的原话", /Not Locked but installed/.test(resolvedText), "");
+
+    // (c) an avatars project, and a project with no VPM manifest at all
+    withVpm("vpm-avatar", { dependencies: { "com.vrchat.avatars": { version: "3.x" } } });
+    check("VPM：认出 avatars", mod.doctor({ projectPath: at("vpm-avatar") }).vpm.sdk === "com.vrchat.avatars", "");
+    withVpm("vpm-none", null);
+    const noneReport = mod.doctor({ projectPath: at("vpm-none") });
+    check("VPM：缺 vpm-manifest 时 present=false", noneReport.vpm.present === false, String(noneReport.vpm.present));
+    check("VPM：缺 vpm-manifest 时字段齐全（不是 undefined）", noneReport.vpm.sdk === null && Array.isArray(noneReport.vpm.required), "");
+    check(
+      "VPM：缺 vpm-manifest 时报告说实话",
+      /无 Packages\/vpm-manifest\.json/.test(mod.renderDoctor(noneReport)),
+      "",
+    );
   } finally {
     cleanup();
   }
