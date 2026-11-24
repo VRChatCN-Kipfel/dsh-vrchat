@@ -123,6 +123,15 @@ async function main() {
     "D:/p1/UserSettings/AI-Game-Developer-Config.json": "{}",
     "D:/p2/Packages/manifest.json": JSON.stringify({ dependencies: { "https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity": "x" } }),
     "D:/p3/Packages/manifest.json": JSON.stringify({ dependencies: { "com.vrchat.worlds": "3.5.0" } }),
+    // A VPM-installed bridge: `manifest.json` untouched, `vpm-manifest.json` carries
+    // the id, `Packages/<id>/` holds the package. This is the exact shape produced by
+    // `vrc-get install com.vrchat-project.mcp` on a real project.
+    "D:/p4/Packages/manifest.json": JSON.stringify({ dependencies: { "com.unity.ugui": "1.0.0" } }),
+    "D:/p4/Packages/vpm-manifest.json": JSON.stringify({
+      dependencies: { "com.vrchat-project.mcp": { version: "0.1.0" } },
+      locked: { "com.vrchat-project.mcp": { version: "0.1.0", dependencies: {} } },
+    }),
+    "D:/p4/Packages/com.vrchat-project.mcp/package.json": JSON.stringify({ name: "com.vrchat-project.mcp" }),
   };
   const readText = (p) => (Object.hasOwn(fakeFiles, p) ? fakeFiles[p] : null);
   const exists = (p) => Object.hasOwn(fakeFiles, p);
@@ -137,6 +146,31 @@ async function main() {
   const p3 = mod.detectProjectEvidence("D:/p3", readText, exists);
   check("只有 VRCSDK 的项目不报 MCP", p3.length === 0, p3.map((e) => e.bridgeId).join(","));
   check("不存在的项目路径安全", mod.detectProjectEvidence("", readText, exists).length === 0);
+
+  // The regression that motivated the VPM ledger: `install_mcp` installed a bridge
+  // with `vrc-get install`, `doctor` said `✓ installed`, and this detector said
+  // 「未发现 MCP 桥」 — because it only read `manifest.json`, which VPM never touches.
+  const p4 = mod.detectProjectEvidence("D:/p4", readText, exists);
+  check(
+    "VPM 安装的桥被认出来",
+    p4.some((e) => e.bridgeId === "vrchat-project-mcp"),
+    p4.map((e) => e.bridgeId).join(",") || "（空 = bug 复现）",
+  );
+  const p4ev = p4.find((e) => e.bridgeId === "vrchat-project-mcp")?.evidence ?? [];
+  check("证据包含 vpm-manifest", p4ev.some((x) => x.includes("vpm-manifest")), p4ev.join(" | "));
+  check("证据包含已解析的包目录", p4ev.some((x) => x.includes("Packages/com.vrchat-project.mcp/")), p4ev.join(" | "));
+  check(
+    "TunaSync 也在识别清单里（install_mcp 能装它）",
+    (mod.BRIDGE_TEMPLATES ?? []).some((b) => (b.packageIds ?? []).includes("com.tunasync.unity-mcp")),
+    "",
+  );
+  check(
+    "两个可安装的桥都在识别清单里",
+    ["com.tunasync.unity-mcp", "com.vrchat-project.mcp"].every((id) =>
+      (mod.BRIDGE_TEMPLATES ?? []).some((b) => (b.packageIds ?? []).includes(id)),
+    ),
+    "",
+  );
 
   // ── lockfile ────────────────────────────────────────────────────────────
   const pidBytes = new Uint8Array(4);
