@@ -64,6 +64,7 @@
     "vendor/vrchat-world-codex-skills",
     "vendor/vrchat-editor-skill",
     "vendor/vrc-get-cli",
+    "vendor/vpm-discovery",
     "tools/prepare.js",
     "tools/build-knowledge.mjs",
     "tools/patch-parse.cjs",
@@ -90,3 +91,4 @@
     "prepare": "node tools/prepare.js"
   }
 }
+
