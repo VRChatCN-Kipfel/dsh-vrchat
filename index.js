@@ -66,18 +66,13 @@ import {
   renderReport,
 } from "./lib/unity-status.js";
 import {
-  SOURCES,
-  EXCLUDED,
-  McpInstallError,
-  planInstall,
-  renderPlan,
-  applyInstall,
-  applyUninstall,
-  planUninstall,
-  renderUninstallPlan,
-  doctor,
-  renderDoctor,
-} from "./lib/mcp-install.js";
+  readVccState,
+  renderVccState,
+  readProjectContext,
+  renderProjectContext,
+  probeVrcGetVersion,
+} from "./lib/vcc.js";
+import { readVpmState, renderVpmState } from "./lib/vpm.js";
 
 const name = "vrchat-kb";
 
@@ -1743,61 +1738,80 @@ function apply(ctx, config) {
     }),
   );
 
-  // ── install_mcp — put a Unity-side MCP bridge into a Unity project ────────
+  // ── vcc_status / vpm_status — read-only facts about this machine and project ─
   //
-  // WHY THIS IS NOT A SECOND vrchat_kb_project_new: that tool CREATES a project and
-  // deliberately installs no SDK; this one MODIFIES an existing project's package
-  // list and refuses to touch anything it did not create. Different blast radius,
-  // different tool.
+  // WHY THESE REPLACED `install_mcp`: installing a VPM package is `vrc-get install`,
+  // and the agent can run that itself once the skill says how. What it cannot do is
+  // answer two questions the CLI does not print:
   //
-  // WHY IT IS A TOOL AND NOT A CLI: the bridge being installed is what gives the
-  // agent eyes inside Unity. Before the install there is no tool to observe WITH,
-  // which is exactly why the pre-flight has to live in code rather than in a prompt
-  // line asking the model to be careful.
+  //   · `vrc-get info project --json-format 1` on a project that requires
+  //     `com.vrchat.worlds: 3.x` and has nothing installed answers
+  //     `{"unity_version":"...","packages":[]}`. The unmet requirement is absent.
+  //   · whether the WORKSPACE SITS ON THE PROJECT, inside it, or above it. That is the
+  //     difference between "normal", "you cannot see ProjectSettings/Packages" and
+  //     "there are several projects here, name one".
   //
-  // THE FIRST-CALL FRICTION BELOW IS NOT A PERMISSION GATE. It only guarantees the
-  // agent has SEEN the plan once before the first write in a turn — a tool that
-  // silently rewrites a package manifest on the first call it ever receives is how
-  // an agent ends up "fixing" a project nobody asked it to touch. It never asks the
-  // user anything, and it does not re-ask after the first pass.
-  const seenPlan = { turn: null, planned: false };
+  // Neither tool decides anything. The rule that a workspace inside a project stops
+  // the work lives in the preset prompt — a tool that refuses would be a second
+  // permission system, and the two would eventually disagree.
+  ctx.tools.register(
+    defineTool({
+      name: "vcc_status",
+      description:
+        "报告本机 VRChat 打包工具链的状态：vrc-get 在不在、什么版本、VCC 配置是否可读、" +
+        "以及仓库 / 用户软件包 / 工程 / 编辑器各有多少。" +
+        "只读、只给统计数字，不探测权限、不访问网络、不尝试修改任何东西。" +
+        "读不到的项会明说读不到，而不是报 0——这两件事不一样。",
+      parameters: {},
+      output: {
+        schema: {
+          type: "object",
+          additionalProperties: true,
+          properties: {
+            text: { type: "string", required: true },
+            vrcGet: { type: "string" },
+            settings: { type: "string", required: true },
+            repos: { type: "integer" },
+            userPackages: { type: "integer" },
+            projects: { type: "integer" },
+            unityEditors: { type: "integer" },
+          },
+        },
+        render: (_args, value) => [{ type: "text", text: value.text }],
+      },
+      // 只读：可与其它调用并行。
+      isConcurrencySafe: () => true,
+      // 会起一个短命子进程问版本；probeVrcGetVersion 真的监听超时并 kill。
+      timeoutMs: 15000,
+      async execute(_args, exec) {
+        const state = readVccState();
+        const version = await probeVrcGetVersion(state.vrcGet.path, { timeoutMs: 5000 });
+        const withVersion = { ...state, vrcGet: { ...state.vrcGet, version } };
+        return {
+          text: renderVccState(withVersion),
+          vrcGet: state.vrcGet.path ?? undefined,
+          settings: state.settings,
+          repos: state.counts.repos ?? undefined,
+          userPackages: state.counts.userPackages ?? undefined,
+          projects: state.counts.projects ?? undefined,
+          unityEditors: state.counts.unityEditors ?? undefined,
+        };
+      },
+    }),
+  );
 
   ctx.tools.register(
     defineTool({
-      name: "install_mcp",
+      name: "vpm_status",
       description:
-        "把 Unity 侧的 MCP 桥装进一个 Unity 工程，或体检、卸载已装的桥。动作：plan / apply / doctor / uninstall。" +
-        "它只做工程侧：不安装 Node server，不改 DSH 配置，不启动 Unity。" +
-        "VPM 包的解析委托给 vrc-get（不在 PATH 上会明确报错）；其余来源只改 Packages/manifest.json 的一个依赖键，由 Unity 下次打开工程时解析。" +
-        "来源是封闭白名单，不接受任意 URL——装进来的包会在导入瞬间执行 Editor 代码。" +
-        "第一次不带 dryRun 调用会返回计划并要求先 dryRun 一次；这不是人类审批，只是防止盲写。" +
-        "它不覆盖已有安装，也不卸载不是它装的包。",
+        "报告一个 VRChat 工程的状态：工程根在哪、当前工作区相对它的位置（正是它 / 在它里面 / 在它上面）、" +
+        "是否被 VCC 认领、是否被 Unity 占用（含 PID）、以及 VPM 包「要求了什么、装了没有」。" +
+        "这个「要求 vs 已装」是 vrc-get info project 不打印的——未满足的依赖在它的输出里根本不出现。" +
+        "只读：不起 Unity、不改工程、不装包。省略 projectPath 时用会话工作目录向上找。",
       parameters: {
-        action: {
-          type: "string",
-          required: true,
-          description: "plan（只算不动）/ apply（真正写入）/ doctor（只读体检）/ uninstall（卸载本工具装过的）。",
-        },
-        source: {
-          type: "string",
-          description: `桥的来源键，只能是 ${Object.keys(SOURCES).join(" / ")}。${EXCLUDED.map((item) => `${item.label} 已排除：${item.reason}`).join("")}`,
-        },
-        packageId: {
-          type: "string",
-          description: "要安装或卸载的包名，例如 com.tunasync.unity-mcp、com.vrchat-project.mcp。",
-        },
         projectPath: {
           type: "string",
-          required: true,
-          description: "Unity 工程的根目录（含 ProjectSettings/ 与 Packages/）。",
-        },
-        version: {
-          type: "string",
-          description: "可选，指定版本。省略表示跟随该源的最新版——本工具不钉版本，版本由来源解析。",
-        },
-        dryRun: {
-          type: "boolean",
-          description: "只算不动。plan 与 doctor 恒为真；apply 用它会显示将改动的文件而不落盘。",
+          description: "可选：工程根或它内部的任意路径；省略则用会话工作目录。",
         },
       },
       output: {
@@ -1806,171 +1820,113 @@ function apply(ctx, config) {
           additionalProperties: true,
           properties: {
             text: { type: "string", required: true },
-            ok: { type: "boolean", required: true },
-            code: { type: "string" },
-            action: { type: "string", required: true },
-            changedFiles: { type: "array", items: { type: "string" } },
             project: { type: "string" },
+            relation: { type: "string", required: true },
+            projectsBelow: { type: "integer" },
+            claimed: { type: "boolean" },
+            unityPid: { type: "integer" },
+            missing: { type: "array", items: { type: "string" } },
           },
         },
         render: (_args, value) => [{ type: "text", text: value.text }],
       },
-      // 只有两个只读动作可并行；apply / uninstall 写文件，必须独占。
-      isConcurrencySafe: (args) => args?.action === "plan" || args?.action === "doctor",
-      // Now a real deadline. `apply` / `uninstall` shell out to `vrc-get`, which
-      // reaches the network; `runVrcGet` awaits a spawned child and listens on
-      // `exec.signal`, so the timeout policy can actually cut it. This was a lie
-      // while the call was `spawnSync` — a blocked event loop cannot run a timer.
-      //
-      // 120 s: a cold VPM index plus a first-time package download fits inside it
-      // with room to spare, and it is the same ceiling `libreoffice-kit` uses for
-      // its own external-process tools.
-      timeoutMs: 120000,
+      isConcurrencySafe: () => true,
       async execute(args, exec) {
-        const action = typeof args?.action === "string" ? args.action.trim() : "";
-        const projectPath = typeof args?.projectPath === "string" ? args.projectPath.trim() : "";
-        const wantDry = args?.dryRun === true;
+        const cwd = exec.agent?.session?.header?.cwd;
+        const requested =
+          typeof args?.projectPath === "string" && args.projectPath.trim().length > 0
+            ? args.projectPath.trim()
+            : cwd;
 
-        const fail = (code, text) => ({ text, ok: false, code, action, project: projectPath });
+        if (typeof requested !== "string" || requested.length === 0) {
+          return {
+            text:
+              "无法定位工程：没有传 projectPath，会话也没有工作目录。\n" +
+              "传一个工程根路径，或它内部的任意路径——本工具会向上找 ProjectSettings/ProjectVersion.txt。",
+            relation: "unknown",
+            projectsBelow: 0,
+            claimed: null,
+            missing: [],
+          };
+        }
 
-        if (!["plan", "apply", "doctor", "uninstall"].includes(action)) {
-          return fail(
-            "bad-action",
-            `action 只能是 plan / apply / doctor / uninstall，收到 ${JSON.stringify(action)}。`,
+        // The VCC project list feeds the "claimed" answer; unreadable settings must
+        // produce `null`, not `false`.
+        const machine = readVccState();
+        let userProjects = null;
+        if (machine.settings === "ok") {
+          try {
+            const raw = readFileSync(machine.settingsPath, "utf8");
+            userProjects = JSON.parse(raw).userProjects;
+          } catch {
+            userProjects = null;
+          }
+        }
+        if (!Array.isArray(userProjects)) userProjects = null;
+
+        // Occupancy needs the process table: on Windows the editor holds
+        // `UnityLockfile` exclusively, so the lockfile cannot name the PID while the
+        // project is actually open. Read-only enumeration, the same one
+        // `vrchat_kb_unity` uses; a failed scan degrades to "PID unknown", never to
+        // "not occupied".
+        let processes = [];
+        let scanFailed = false;
+        try {
+          const script =
+            "@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | " +
+            "Where-Object { $_.Name -like 'Unity*' } | " +
+            "Select-Object ProcessId, Name, CommandLine) | ConvertTo-Json -Depth 3 -Compress";
+          const outcome = await runPwshJson(script, exec.signal);
+          const parsed = JSON.parse(String(outcome.stdout ?? "").trim() || "[]");
+          const rawProcs = Array.isArray(parsed) ? parsed : [parsed];
+          for (const raw of rawProcs) {
+            const classified = classifyProcess({
+              pid: Number(raw.ProcessId),
+              name: String(raw.Name ?? ""),
+              executablePath: null,
+              commandLine: raw.CommandLine ?? "",
+            });
+            if (classified === null) continue;
+            if (classified.kind !== "editor") continue;
+            processes.push({ pid: classified.pid, projectPath: classified.projectPath });
+          }
+        } catch {
+          scanFailed = true;
+        }
+
+        const context = readProjectContext({ startPath: requested, userProjects, processes });
+        const vpm = context.root === null ? null : readVpmState(context.root);
+
+        const sections = [renderProjectContext(context)];
+        if (scanFailed && context.unity.occupying !== true) {
+          // "I could not look" is not "nothing is running".
+          sections.push("Unity 占用  未知（进程枚举失败，锁文件也没给出证据）");
+        }
+        if (vpm !== null) sections.push(renderVpmState(vpm, context.root));
+        if (context.relation === "inside") {
+          sections.push(
+            "",
+            "⚠ 工作区在工程里面：看不到 ProjectSettings / Packages / .gitignore，" +
+              "而写进去的任何文件都会被当成工程资产导入。工作区不是防护栏，它只是让人以为有防护栏——" +
+              "规则见提示词「工作区与工程根的关系」。",
+          );
+        }
+        if (context.relation === "none" && context.projectsBelow.length > 0) {
+          sections.push(
+            "",
+            `这里不是工程根，下面有 ${context.projectsBelow.length} 个工程——不影响工作，但要说清改哪一个。`,
           );
         }
 
-        // ── doctor is read-only and always allowed ──────────────────────────
-        if (action === "doctor") {
-          try {
-            const report = doctor({ projectPath });
-            return { text: renderDoctor(report), ok: true, action, project: report.project };
-          } catch (error) {
-            if (error instanceof McpInstallError) return fail(error.code, error.message);
-            throw error;
-          }
-        }
-
-        // ── the first-call friction ─────────────────────────────────────────
-        // Keyed on the ledger's `turn`, which is the only turn counter that is
-        // actually maintained here: it bumps on `turn/start` and is what the query
-        // de-duplication already trusts. A session header does not reliably carry
-        // one, and inventing a second source for "which turn am I in" would let the
-        // two disagree.
-        //
-        // When the projection is unavailable the counter degrades to a single
-        // session-wide pass, which is weaker than intended but never wrong in the
-        // dangerous direction: the plan is still shown before the first write.
-        const ledger = readLedger(exec.agent);
-        const turn = ledger === undefined ? "unknown" : ledger.turn;
-        if (seenPlan.turn !== turn) {
-          seenPlan.turn = turn;
-          seenPlan.planned = false;
-        }
-        if (wantDry && action !== "uninstall") seenPlan.planned = true;
-        if (!wantDry && !seenPlan.planned) {
-          let preview;
-          try {
-            preview =
-              action === "uninstall"
-                ? planUninstall({ projectPath, packageId: args?.packageId })
-                : planInstall({
-                    source: args?.source,
-                    packageId: args?.packageId,
-                    projectPath,
-                    version: args?.version,
-                  });
-            return {
-              text:
-                "先看计划再动手：本次没有 dryRun，且本轮还没跑过 dryRun，所以没有写入任何文件。\n\n" +
-                "下面是这次会做的事（与 dryRun 完全一致）：\n\n" +
-                (action === "uninstall" ? renderUninstallPlan(preview) : renderPlan(preview)) +
-                "\n\n确认无误后用同样的参数再调一次（或加 dryRun: true）即会执行。",
-              ok: false,
-              code: "dry-run-required",
-              action,
-              project: preview.project,
-            };
-          } catch (error) {
-            if (error instanceof McpInstallError) return fail(error.code, error.message);
-            throw error;
-          }
-        }
-
-        // ── plan / uninstall(plan phase) ────────────────────────────────────
-        if (action === "uninstall") {
-          try {
-            const plan = planUninstall({ projectPath, packageId: args?.packageId });
-            if (wantDry) {
-              return {
-                text: `${renderUninstallPlan(plan)}\n\n（dryRun：未改动任何文件）`,
-                ok: true,
-                action,
-                project: plan.project,
-              };
-            }
-            const result = await applyUninstall({
-              projectPath,
-              packageId: args?.packageId,
-              signal: exec?.signal,
-            });
-            return {
-              text:
-                `已卸载 ${result.removed.length} 条记录：${result.removed.map((row) => row.packageId).join(", ")}\n` +
-                `  改动：${result.changedFiles.join("、")}`,
-              ok: true,
-              action,
-              changedFiles: result.changedFiles,
-              project: plan.project,
-            };
-          } catch (error) {
-            if (error instanceof McpInstallError) return fail(error.code, error.message);
-            throw error;
-          }
-        }
-
-        let plan;
-        try {
-          plan = planInstall({
-            source: args?.source,
-            packageId: args?.packageId,
-            projectPath,
-            version: args?.version,
-          });
-        } catch (error) {
-          if (error instanceof McpInstallError) return fail(error.code, error.message);
-          throw error;
-        }
-
-        if (action === "plan" || wantDry) {
-          return {
-            text: `${renderPlan(plan)}\n\n（dryRun：未改动任何文件）`,
-            ok: true,
-            action,
-            project: plan.project,
-          };
-        }
-
-        try {
-          const result = await applyInstall(plan, { signal: exec?.signal });
-          const lines = [`已安装 ${plan.packageId} → ${plan.project}`];
-          if (result.registryAdded !== null) lines.push(`  已注册 VPM 仓库：${result.registryAdded}（本机全局，非本工程）`);
-          lines.push(`  改动：${result.changedFiles.length === 0 ? "无（由 vrc-get 写 lock）" : result.changedFiles.join("、")}`);
-          lines.push(`  receipt：${plan.receiptRel}`);
-          if (result.vrcGetOutput.length > 0) lines.push(`  vrc-get：${result.vrcGetOutput.split("\n").slice(-4).join(" / ")}`);
-          if (plan.needsRuntime !== null) lines.push(`  还差一步（不在本工具范围）：${plan.needsRuntime}`);
-          lines.push("  下一步：打开该工程让 Unity 解析包，然后用 vrchat_kb_unity 确认桥在线。");
-          return {
-            text: lines.join("\n"),
-            ok: true,
-            action,
-            changedFiles: result.changedFiles,
-            project: plan.project,
-          };
-        } catch (error) {
-          if (error instanceof McpInstallError) return fail(error.code, error.message);
-          throw error;
-        }
+        return {
+          text: sections.join("\n"),
+          project: context.root ?? undefined,
+          relation: context.relation,
+          projectsBelow: context.projectsBelow.length,
+          claimed: context.claimed,
+          unityPid: context.unity.pid ?? undefined,
+          missing: vpm === null ? [] : vpm.missing,
+        };
       },
     }),
   );

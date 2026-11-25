@@ -147,9 +147,10 @@ async function main() {
   check("只有 VRCSDK 的项目不报 MCP", p3.length === 0, p3.map((e) => e.bridgeId).join(","));
   check("不存在的项目路径安全", mod.detectProjectEvidence("", readText, exists).length === 0);
 
-  // The regression that motivated the VPM ledger: `install_mcp` installed a bridge
-  // with `vrc-get install`, `doctor` said `✓ installed`, and this detector said
-  // 「未发现 MCP 桥」 — because it only read `manifest.json`, which VPM never touches.
+  // The regression that motivated the VPM ledger: a bridge installed with
+  // `vrc-get install` was reported as installed by one of our tools while this
+  // detector said 「未发现 MCP 桥」 — because it only read `manifest.json`, which VPM
+  // never touches.
   const p4 = mod.detectProjectEvidence("D:/p4", readText, exists);
   check(
     "VPM 安装的桥被认出来",
@@ -160,7 +161,7 @@ async function main() {
   check("证据包含 vpm-manifest", p4ev.some((x) => x.includes("vpm-manifest")), p4ev.join(" | "));
   check("证据包含已解析的包目录", p4ev.some((x) => x.includes("Packages/com.vrchat-project.mcp/")), p4ev.join(" | "));
   check(
-    "TunaSync 也在识别清单里（install_mcp 能装它）",
+    "TunaSync 也在识别清单里（技能会引导装它）",
     (mod.BRIDGE_TEMPLATES ?? []).some((b) => (b.packageIds ?? []).includes("com.tunasync.unity-mcp")),
     "",
   );

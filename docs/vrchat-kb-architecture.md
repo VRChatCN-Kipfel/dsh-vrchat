@@ -106,13 +106,24 @@
 | `vrchat_kb_unity` | Unity 运行时状态：进程、项目归属、编辑器版本、lockfile、**许可证剩余天数**、疑似 MCP 端口 |
 | `vrchat_kb_scan` | 扫描产出代码的硬约束违例。**是报告不是判决** |
 | `vrchat_kb_project_new` | 从零写一个最小 Unity 工程骨架。只写文件，不装 SDK |
-| `install_mcp` | 把 Unity 侧 MCP 桥装进**已有**工程 / 体检 / 卸载 |
+| `vpm_status` | 一个工程的状态：工程根、工作区相对位置、VCC 认领、Unity 占用与 PID、VPM 要求 vs 已装 |
+| `vcc_status` | 这台机器的工具链：vrc-get 路径与版本、VCC 配置、四个计数 |
 
-前八件读知识库与运行时状态；后两件动磁盘。`install_mcp` 和 `vrchat_kb_project_new` 是
-两种不同的爆炸半径：那个**建**工程，这个**改**已有工程的包清单，且只改一个依赖键。
+前八件读知识库与运行时状态；后三件里只有一个会动磁盘（`vrchat_kb_project_new` 建工程），
+另外两个**只读**。
 
-`install_mcp` 的四条动作（`plan` / `apply` / `doctor` / `uninstall`）里，`doctor` 刻意
-不进首次写入的摩擦门 —— 它只读，而且要能在 Unity 关闭时用，那恰恰是装坏之后要诊断的时刻。
+`vpm_status` / `vcc_status` 取代了早先的 `install_mcp`。装包本来就是 `vrc-get install`，
+agent 自己会敲，包一层只会得到一份会过期的壳。留下的只有 CLI **不打印**的答案：
+
+- **「要求 vs 已装」**：`vrc-get info project --json-format 1` 对一个声明了
+  `com.vrchat.worlds: 3.x`、什么都没装的工程，输出是 `{"unity_version":"…","packages":[]}`
+  —— 未满足的依赖根本不出现。ALCOM 那句「项目所需的某些软件包未安装」是它自己比出来的。
+- **工作区相对工程根的位置**：正是它 / 在它里面 / 在它上面。三者对应三种完全不同的处境，
+  而没有任何一个 CLI 回答得了。
+
+两条纪律贯穿这两个工具：**读不到就报读不到**（计数是 `null` 而非 `0`），
+以及**不判定** —— 工作区在工程里面就要停下，这条规则在提示词里，不在工具里。
+工具一旦能拒绝，就成了第二个权限系统，两者迟早会打架。
 
 设计上的两条硬约束：
 

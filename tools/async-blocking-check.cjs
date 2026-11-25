@@ -1,11 +1,13 @@
 /**
- * Spike harness for the async conversion of `lib/mcp-install.js`.
+ * Event-loop blocking check — a measurement, not a code reading.
  *
- * The point of the conversion is narrow and testable: while `vrc-get` is running,
- * the host must still be able to do other work. That cannot be asserted by reading
- * code — it needs a child process that takes real wall-clock time. This spawns
- * `node -e "setTimeout(...)"` in place of `vrc-get`, measures whether the event
- * loop ticked during it, and exits non-zero if the loop was blocked.
+ * WHY THIS STILL EXISTS after the async conversion it was written for: the property
+ * it asserts is general. "A tool that shells out must await the child, or the whole
+ * host stalls" is invisible to any static check and easy to regress — one `spawnSync`
+ * added later and every session in the process freezes for its duration.
+ *
+ * It spawns `node -e "setTimeout(...)"` in place of whatever real command a tool runs,
+ * measures whether the event loop ticked while it was alive, and fails if it did not.
  *
  * Usage: node tools/async-blocking-check.cjs
  */

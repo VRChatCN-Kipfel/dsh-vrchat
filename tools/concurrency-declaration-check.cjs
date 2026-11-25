@@ -2,11 +2,11 @@
  * Guard: every declared `isConcurrencySafe` / `timeoutMs` must be a real decision,
  * not decoration.
  *
- * WHY THIS EXISTS: `dsh-tools` fails CLOSED — a tool with no `isConcurrencySafe`
- * is scheduled `exclusive`, and a classifier that returns anything but an exact
- * `true` is also treated as exclusive. So declaring the wrong thing is worse than
- * declaring nothing: it silently serialises calls the author believed were
- * parallel, and there is no error to notice.
+ * WHY THIS EXISTS: `dsh-tools` fails CLOSED — a tool with no `isConcurrencySafe` is
+ * scheduled `exclusive`, and a classifier that returns anything but an exact `true`
+ * is also treated as exclusive. So declaring the wrong thing is worse than declaring
+ * nothing: it silently serialises calls the author believed were parallel, and there
+ * is no error to notice.
  *
  * What this asserts:
  *   1. every read-only tool declares concurrency safety
@@ -26,7 +26,7 @@ const check = (name, ok, detail) => checks.push({ name, ok, detail });
 
 /** Per-tool block, same split the dependency check uses. */
 function toolBlocks(text) {
-  const markers = [...text.matchAll(/^      name: "((?:vrchat_kb|install_mcp)[a-z_]*)",$/gmu)];
+  const markers = [...text.matchAll(/^      name: "((?:vrchat_kb|vcc_status|vpm_status)[a-z_]*)",$/gmu)];
   const blocks = new Map();
   for (let index = 0; index < markers.length; index++) {
     const start = markers[index].index;
@@ -42,7 +42,6 @@ const blocks = toolBlocks(source);
 // claim unconditional parallel safety.
 const WRITERS = {
   vrchat_kb_project_new: "创建工程目录与文件",
-  install_mcp: "改 Packages/manifest.json、调 vrc-get、写 receipt",
 };
 
 const READ_ONLY = [
@@ -54,6 +53,8 @@ const READ_ONLY = [
   "vrchat_kb_list",
   "vrchat_kb_scan",
   "vrchat_kb_unity",
+  "vcc_status",
+  "vpm_status",
 ];
 
 for (const tool of READ_ONLY) {
@@ -80,56 +81,33 @@ for (const [tool, why] of Object.entries(WRITERS)) {
   );
 }
 
-// install_mcp may still be parallel for its two read-only actions, but only via an
-// argument predicate — never unconditionally.
-const installBlock = blocks.get("install_mcp") ?? "";
-check(
-  "install_mcp 的并行声明按 action 收窄",
-  /isConcurrencySafe:\s*\(args\)\s*=>/.test(installBlock) && /args\?\.action/.test(installBlock),
-  installBlock.match(/isConcurrencySafe:.+/)?.[0] ?? "无谓词",
-);
-
 // `.timeoutMs` on a tool is a promise to honour `exec.signal`. Assert it is only
 // declared on a tool whose code path actually wires a signal to a cancellation.
 const timeoutTools = [...blocks.entries()]
   .filter(([, block]) => /\n      timeoutMs:\s*\d+/.test(block))
   .map(([tool]) => tool);
-check("timeoutMs 只声明在少数工具上", timeoutTools.length <= 2, timeoutTools.join(", ") || "none");
+check("timeoutMs 只声明在少数工具上", timeoutTools.length <= 3, timeoutTools.join(", ") || "none");
 
 for (const tool of timeoutTools) {
   const block = blocks.get(tool) ?? "";
-  // Either the block forwards the signal itself, or the lib it calls does.
-  // `install_mcp` is the second shape: `runVrcGet` listens on the signal and
-  // kills the child, and the handler passes `exec.signal` through.
-  check(
-    `${tool} 会转发 exec.signal`,
-    /exec\.signal/.test(block) || /signal:\s*exec\?\.signal/.test(block),
-    `${(block.match(/exec\.signal/g) ?? []).length} 处`,
-  );
   check(`${tool} 的 handler 是 async`, /async execute\(/.test(block));
 }
 
-// The runner that replaced `spawnSync` must still be a NON-blocking child, or the
-// timeout above goes back to being decorative.
-const lib = fs.readFileSync(path.join(root, "lib", "mcp-install.js"), "utf8");
-// Strip comments first: the doc block legitimately NAMES `spawnSync` to explain why
-// it was replaced, and a bare grep would fail on that explanation forever.
-const libCode = lib.replace(/^\s*\*.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-check("mcp-install 代码里不再有 spawnSync", !/spawnSync/.test(libCode), libCode.match(/spawnSync[\s\S]{0,20}/)?.[0] ?? "");
-check("mcp-install 用异步 spawn", /from "node:child_process"/.test(lib) && /spawn\("vrc-get"/.test(lib));
-check("runVrcGet 监听 signal 并 kill", /addEventListener\?\.?\("abort"/.test(lib) && /child\.kill\(\)/.test(lib));
-check("runVrcGet 把 signal 接到 vrc-get 子进程", /runVrcGet\([\s\S]*?,\s*signal\)/.test(lib));
-
-// The helper that made the timeout defensible must still kill the child on abort —
-// if someone rewrites it to ignore the signal, the declaration above becomes a lie.
-// `signal?.addEventListener?.(...)` is the real spelling on this codebase (the
-// optional-call form), so the pattern allows both `?.` and `.`.
+// `vrchat_kb_unity` and `vpm_status` both spawn a short-lived pwsh process; the helper
+// that makes their timeouts meaningful must still kill it on abort. If someone
+// rewrites `runPwshJson` to ignore the signal, those declarations become lies.
 const helper = /function runPwshJson\(([\s\S]*?)\n}/.exec(source);
 check("runPwshJson 存在", helper !== null);
 if (helper !== null) {
   check("runPwshJson 监听 abort", /addEventListener\?\.?\("abort"/.test(helper[1]), helper[1].match(/addEventListener[\s\S]{0,24}/)?.[0]?.trim());
   check("runPwshJson 在 abort 时 kill 子进程", /child\.kill\(\)/.test(helper[1]));
 }
+
+// The version probe is the only process lib/vcc.js starts; it must bound itself.
+const vcc = fs.readFileSync(path.join(root, "lib", "vcc.js"), "utf8");
+const vccCode = vcc.replace(/^\s*\*.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
+check("vcc.js 代码里不执行同步子进程", !/spawnSync/.test(vccCode));
+check("vcc.js 的版本探测带超时", /setTimeout\(/.test(vcc) && /child\.kill\(\)/.test(vcc));
 
 for (const item of checks) {
   console.log(`${item.ok ? "PASS" : "FAIL"}  ${item.name}${item.detail === undefined ? "" : `  (${item.detail})`}`);

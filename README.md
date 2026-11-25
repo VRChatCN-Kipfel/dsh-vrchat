@@ -7,7 +7,7 @@
 而不是先编一个看起来合理的答案。
 
 - **数百页** VRChat 知识库，随包分发，离线可用（当前页数用 `/vrchat stats` 查）
-- **10 个工具**：查概念 / 定位行号 / 按元数据筛 / 查 Udon API 是否暴露 / 扫代码违例 / 探本机 Unity / **从零建工程** / **装 Unity 侧 MCP 桥**
+- **11 个工具**：查概念 / 定位行号 / 按元数据筛 / 查 Udon API 是否暴露 / 扫代码违例 / 探本机 Unity / **从零建工程** / **查工程装了什么缺什么** / **查本机工具链**
 - **6 个技能**：World 设计-实施-核验流程、Avatar 审计流程、VPM 命令行、外部技能推荐表
 
 ---
@@ -48,12 +48,12 @@ npm_config_dangerously_allow_all_builds=true && dsh plugin --profile web add git
 
 ### 启用专家人设
 
-插件装好后自动生效（10 个工具随时可用），但要激活「VRChat 专家」这套人设，需要在会话里
+插件装好后自动生效（11 个工具随时可用），但要激活「VRChat 专家」这套人设，需要在会话里
 把预设切到 **「VRChat 创作模式」** —— 在会话顶部的预设选择器里选，或新建会话时选它。
 
 | 你的状态 | 能力 |
 |---|---|
-| 没选预设 | 10 个工具可用，**不占用任何 prompt 字符** |
+| 没选预设 | 11 个工具可用，**不占用任何 prompt 字符** |
 | 选了「VRChat 创作模式」 | 额外注入红线、覆盖地图、World/Avatar/Shader 全量域块，以及一整套「怎么做完一个项目」的流程（**约三万五千字符**，每轮都付） |
 
 > 具体数字每版都会变，**以 `/vrchat stats` 的实测为准**（下面就是）。
@@ -102,7 +102,8 @@ npm_config_dangerously_allow_all_builds=true && dsh plugin --profile web add git
 | 工具 | 什么时候用 |
 |---|---|
 | `vrchat_kb_project_new` | 用户说「给我做个世界」，而他手上没有工程 |
-| `install_mcp` | 要把 Unity 侧 MCP 桥装进某个工程 / 体检现行安装 / 卸载 |
+| `vpm_status` | 要确认「这个工程装了什么、缺什么、谁在占用它」——包括**工作区是不是工程根** |
+| `vcc_status` | 要确认「这台机器的 VRChat 工具链齐不齐」——vrc-get 在不在、什么版本、各有多少 |
 
 `vrchat_kb_project_new` 写的是 vrc-get-gui 自己用的 `Blank` 模板形态：三个目录 +
 `ProjectVersion.txt` + 两个包清单。**不联网、不启动 Unity、不装 SDK**，SDK 由下一步补：
@@ -127,35 +128,39 @@ vrc-get resolve -p "<刚建的工程>"
 > 所以此前 agent 无法自己开工程。这个工具补的就是这一步。
 > 它**不伪造** `ProjectSettings.asset` / `InputManager.asset`（Unity 首次打开时生成）。
 
-#### `install_mcp`：装 Unity 侧的 MCP 桥
+#### `vpm_status` / `vcc_status`：只报事实，不做决定
 
-和 `vrchat_kb_project_new` 是两件事：那个**建**工程，这个**改**已有工程的包清单。
+这两个工具取代了早先的 `install_mcp`。原因很直接：**装包就是 `vrc-get install`，agent 自己会敲**，
+包一层只会得到一份会过期的包装。它们留下的是 CLI *不打印*的那两个答案。
 
-| 动作 | 做什么 |
-|---|---|
-| `plan` | 只算不动：五道预检 + 将改哪个文件 |
-| `apply` | 真正写入（首次不 `dryRun` 会先被拦下并给出计划） |
-| `doctor` | 只读体检：装了什么、解析到哪一版、有没有同名程序集 |
-| `uninstall` | 卸载**本工具装过**的包（receipt 里没有记录就拒绝） |
+**`vpm_status`** —— 一个工程的状态：
 
-来源是封闭白名单，**不接受任意 URL**：
+```
+工程        E:\...\New Project
+工作区      在工程内（下 1 层）—— 看不到 ProjectSettings / Packages / .gitignore
+VCC 认领    是（路径一致）
+Unity 占用  是（PID 60840，UnityLockfile 被独占（读不出 PID，说明编辑器正在用））
+VPM SDK     com.vrchat.worlds
+  com.vrchat.worlds  已安装 v3.10.6
+  随依赖带入  com.vrchat.base（不在 dependencies 里，正常）
+```
 
-| `source` | 包 | 许可 | Unity |
-|---|---|---|---|
-| `tunasync` | `com.tunasync.unity-mcp` | MIT | 仅 2022.3 |
-| `dpwgc` | `com.vrchat-project.mcp` | MIT | 2022.3 与 Unity 6 |
-| ~~`swax`~~ | `swax/UnityMCP-VRC` | **CC BY-NC 4.0** | 已排除：非商业许可不进本插件 |
+其中「要求 vs 已装」是 `vrc-get info project --json-format 1` **不回答**的：一个声明了
+`com.vrchat.worlds: 3.x`、什么都没装的工程，它的输出是 `{"unity_version":"...","packages":[]}`
+——未满足的依赖根本不出现。ALCOM 那条「项目所需的某些软件包未安装」就是替它算出来的，这里也一样。
 
-三条边界，是设计而不是疏漏：
+**`vcc_status`** —— 这台机器的工具链：`vrc-get` 路径与版本、VCC 配置是否可读、
+仓库 / 用户软件包 / 工程 / 编辑器四个计数、仓库缓存的时间。
 
-1. **只做工程侧。** Node server、DSH 的 MCP 配置、token、端口，都不在范围。装完会告诉你还差什么。
-2. **不钉版本。** `version` 省略即跟随最新，版本交给来源解析 —— 预定义版本表会在上游发版那天变成自己的假失败。
-3. **不覆盖已有安装，也不卸载别人装的。** 已有安装由 `vrc-get upgrade` 处理；卸载只认自己写的 receipt。
+三个共同点，都是刻意的：
 
-写入点只有一个：`Packages/manifest.json` 的一个依赖键。VPM 包由 `vrc-get` 解析（不在
-`PATH` 上会明确报错，并给出替代路线），其余来源交给 Unity 下次打开工程时解析。
+1. **只读。** 不起 Unity、不改工程、不装包、不访问网络。唯一会起的进程是 `vrc-get --version`。
+2. **读不到就报读不到。** 计数是 `null` 时渲染成 `?` 而不是 `0` —— 「没装」和「看不见」是两件事。
+3. **不判定。** 工作区在工程里面时要停下，这条规则在**提示词**里，不在工具里。工具一旦能拒绝，
+   就成了第二个权限系统，两者迟早会打架。
 
-receipt 落在 `<工程>/.dsh-vrchat/mcp-installed.json` —— **在 `Assets/` 之外**，Unity 不会把它当资产导入。
+工程状态里还包含一个容易被忽略的判据：**Unity 的 `UnityLockfile` 被编辑器独占**，读它必然
+`EBUSY`。所以 PID 只能从进程表拿，而锁文件的「读不出来」恰好用来确认「确实有人在用」。
 
 
 ### 斜杠命令：给人看的自查入口
@@ -334,3 +339,6 @@ node tools/token-df.cjs rust 同步 quest              # 文档频率
 语料来自 [`RhineLab-magellan/VRChat-Agent-Creator-Library`](https://github.com/RhineLab-magellan/VRChat-Agent-Creator-Library)，
 两套技能分别来自 [`XiaoboooOvO/vrchat-world-codex-skills`](https://github.com/XiaoboooOvO/vrchat-world-codex-skills) 与 [`XiaoboooOvO/VRChatEditorSkill`](https://github.com/XiaoboooOvO/VRChatEditorSkill)，
 均以 submodule 原样引入，许可随各自仓库。
+
+
+
