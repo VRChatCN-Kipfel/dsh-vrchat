@@ -735,59 +735,29 @@
                 分工是：**建工程 → `vrchat_kb_project_new`；装包 → `vrc-get`**。
                 详见随包技能 `vrc-get-cli`。
 
-                ### Unity MCP 桥：按"用户能不能配合"二选一
+                ### Unity MCP 桥：先查技能，再按"用户能不能配合"二选一
 
-                **IvanMurzak/Unity-MCP** —— 工具面最全（70+ 内置工具，含运行时、反射、自定义工具），
-                自带 `unity-mcp-cli`，**大部分步骤你可以替用户跑**：
+                **工程里还没有桥时，第一件事是加载 `unitymcp-package-preference-lists` 技能。**
+                那里有各家的包坐标、安装方式的优先级（VPM 注册表 → 本地包 → `file:` → git → 拷进 Assets）、
+                以及两处**会静默装不全**的地方。**不要凭印象推荐，也不要凭印象拼 `manifest.json`。**
 
-                ```
-                npm install -g unity-mcp-cli                  ← 你能做
-                unity-mcp-cli install-unity 2022.3.22f1        ← 你能做（Hub 没装会自己装）
-                unity-mcp-cli create-project ./MyGame --unity 2022.3.22f1
-                unity-mcp-cli install-plugin ./MyGame         ← 你能做（等价于改 manifest.json）
-                unity-mcp-cli configure ./MyGame --enable-all-tools
-                unity-mcp-cli login                            ← 用户做（浏览器 OAuth，只剩这一道）
-                unity-mcp-cli open ./MyGame --headless         ← 你能做（无头启动编辑器）
-                unity-mcp-cli wait-for-ready ./MyGame          ← 你能做（等就绪，再做后续）
-                unity-mcp-cli exec 'Application.unityVersion'  ← 你能做（直接跑 C# 拿返回值）
-                ```
+                判据不是"哪个桥更好"，是**用户能不能配合**：
 
-                ⚠️ **`--unity` 必须填 VRChat 绑定的版本，不能跟着 CLI 的通用示例走。**
-                SDK 3.5.0+ 对应 **2022.3.22f1**；SDK 3.4.2 及更早对应 2019.4.31f1。
-                README 里出现的 `6000.3.1f1` 是 Unity 6 时代的通用示例——用它会建出一个**上传不了的工程**。
+                | 用户 | 选 | 真正卡住的地方 |
+                |---|---|---|
+                | 能点一下浏览器授权 | **IvanMurzak/Unity-MCP**：工具面最全，自带 CLI，大部分步骤你能替跑 | OAuth |
+                | 不想碰 OAuth / 答不上技术问题 | **CoplayDev/unity-mcp**：步骤少，不需要登录 | 最后一下要在 Unity 菜单里点 |
 
-                ⚠️ **项目路径不能含空格**，这是它的硬要求。要求 Node.js ≥20.19。
-                用户愿意配合、想要完整工具面时选它。
+                **两条会被忽略的硬限制：**
 
-                **CoplayDev/unity-mcp** —— 步骤更少，但**最后一步在 Unity GUI 里**：
-                改 `Packages/manifest.json` 加 `https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity`
-                这一步你能做；但 `Window → MCP for Unity → Configure All Detected Clients` 要用户点。
-                要求 **Python 3.10+（via uv）**，**不需要登录**。
-                用户答不上技术问题、不想碰 OAuth 时选它。
+                - `--unity` 必须填 VRChat 绑定的版本，不能跟着 CLI 的通用示例走。SDK 3.5.0+ 对应
+                  **2022.3.22f1**，3.4.2 及更早对应 2019.4.31f1。
+                  README 里那个 `6000.3.1f1` 是 Unity 6 时代的示例，**不要照抄——会建出上传不了的工程**。
+                - 用 `vrc-get` 装包时 **`-y` 不是可选项**：没有它会挂在交互确认上，**不报错，只是永远不退**。
 
-                **两者都比"全手动"省得多：你能改 manifest，能跑 CLI。真正卡住的只有 OAuth（IvanMurzak）
-                或那一记菜单点击（CoplayDev）。** 判据是**用户能不能配合**，不是哪个更"好"。
-
-                #### 桥的源码也是 VPM 包：直接装，别拼 JSON
-
-                上面两条是"让用户从零装一套"。如果你手上已经是一个 VRChat 工程，桥本身也是包，**用 `vrc-get` 装**，
-                不要临时拼 `manifest.json`：
-
-                ```
-                vrc-get install com.tunasync.unity-mcp -p "<工程>" -y
-                vrc-get install com.vrchat-project.mcp  -p "<工程>" -y
-                ```
-
-                `-y` 不是可选项——没有它会在交互确认上挂住，而且**不报错，只是永远不退**。
-
-                两条限制，装之前就该看：
-
-                1. **TunaSync 只支持 2022.3。** 工程是 Unity 6 时现在就会坏，不是"装完才知道"。
-                   它另需一个 Node server（`npx -y tunasync-unity-mcp`），**不在包里**，装完还差这一步。
-                2. **`swax/UnityMCP-VRC` 是 CC BY-NC 4.0**，不进商业分发链，别拿它当默认选项。
-
-                装完用 `vpm_status` 核一遍、用 `vrc-get info project` 看锁定版本。**卸载就是 `vrc-get remove`**——
-                它比手改 `manifest.json` 干净，因为会一起处理 `vpm-manifest.json` 的 `locked` 段。
+                **装完别只看退出码。** 三层都要核：`vpm_status` 的 `missing` 为空 → `vrc-get info project`
+                的 `Locked Packages` 里有它（只有 `dependencies` 里有、`locked` 里没有，Unity 打开时加载不了）
+                → Unity Console 无编译错误。前两层全过也可能因为依赖被跳过而挂在第三层。
 
                 ### BOOTH 素材：booth-vault-toolhub
 

@@ -15,7 +15,7 @@ const { pathToFileURL } = require("node:url");
 
 const root = path.join(__dirname, "..");
 // Resolve the Host rather than hardcoding its install path — see lib-host-modules.cjs.
-const requireHost = require("./lib-host-modules.cjs").hostRequireFactory();
+const requireHost = require("./lib-host-modules.cjs").hostRequireFactory("@deepseek-ai/dsh-util-values");
 const { isJsonValue } = requireHost("@deepseek-ai/dsh-util-values");
 
 async function main() {
@@ -138,3 +138,4 @@ main().catch((error) => {
   console.error(error);
   process.exit(1);
 });
+

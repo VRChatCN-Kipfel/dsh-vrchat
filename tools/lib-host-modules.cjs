@@ -83,8 +83,22 @@ function hostCandidates() {
     add(process.env.DSH_PROFILE_DIR, "DSH_PROFILE_DIR", ["node_modules"]);
   }
 
-  add(path.dirname(process.execPath), "process.execPath 所在目录");
-  add(path.dirname(path.dirname(process.execPath)), "process.execPath 的父目录");
+  // `process.execPath` is NOT the shell root. On this machine it is
+  // `<install>/resources/app.asar.unpacked/node_modules/node/bin/node.exe`, so the
+  // old guesses (`dirname` and its parent) pointed at `.../nodejs/bin/node_modules`
+  // and `.../nodejs/node_modules` — neither exists, and the real root three levels up
+  // was never tried.
+  //
+  // Walking up and probing for the package is the only version that survives the
+  // layout changing. It is also the anchor that works when powershell is unavailable,
+  // which is exactly when the fallback chain is the only thing left.
+  let probe = path.dirname(process.execPath);
+  for (let depth = 0; depth < 6; depth++) {
+    add(probe, `process.execPath 上溯 ${depth} 层`, ["node_modules"]);
+    const up = path.dirname(probe);
+    if (up === probe) break;
+    probe = up;
+  }
 
   return tried;
 }
@@ -118,10 +132,46 @@ function findHostModules(relative) {
   );
 }
 
-/** Convenience: a `createRequire` rooted at the Host modules. */
-function hostRequireFactory() {
+/**
+ * Convenience: a `createRequire` rooted at a modules directory that REALLY contains
+ * the Host packages.
+ *
+ * WHY THE SENTINEL IS NOT OPTIONAL. This used to call `findHostModules()` with no
+ * argument, which only asks "does this directory exist" — and a generation's
+ * `node_modules` always exists, whether or not the Host packages are in it.
+ *
+ * The consequence was not theoretical. On this machine:
+ *
+ *   · 27 generation directories under `.generations/live`, and NONE of them contains
+ *     `@deepseek-ai/dsh-skill`
+ *   · the first candidate is derived by spawning powershell with an 8-second timeout
+ *   · measured under load, that spawn misses roughly 1 time in 20
+ *   · on a miss the chain fell through to the alphabetically-first generation and got
+ *     `MODULE_NOT_FOUND: @deepseek-ai/dsh-skill`
+ *
+ * That surfaced as a validator "randomly" failing about one run in five, which reads
+ * exactly like a flaky test. It was never random: the crash is deterministic once the
+ * powershell call misses, and which generation it lands on depends only on which
+ * directory names sort first.
+ *
+ * With a sentinel, a candidate is only accepted if it actually satisfies the caller.
+ *
+ * @param sentinel - a path WITHIN the modules root that must exist, e.g.
+ *   `"@deepseek-ai/dsh-skill"` or `"@deepseek-ai/dsh-tools/lib/index.js"`.
+ */
+function hostRequireFactory(sentinel = "@deepseek-ai/dsh-tools/lib/index.js") {
   const { createRequire } = require("node:module");
-  return createRequire(path.join(findHostModules(), "noop.js"));
+  // Resolve the ROOT, not the sentinel path: `findHostModules(relative)` returns the
+  // matched path itself, and counting `..` segments back out would break the moment a
+  // different sentinel has a different depth.
+  const root = hostCandidates().find((candidate) =>
+    fs.existsSync(path.join(candidate.full, ...sentinel.split("/"))),
+  );
+  if (root === undefined) {
+    // Reuse the detailed "what was tried" error rather than inventing a terser one.
+    findHostModules(sentinel);
+  }
+  return createRequire(path.join(root.full, "noop.js"));
 }
 
 module.exports = { findHostModules, hostCandidates, hostRequireFactory };

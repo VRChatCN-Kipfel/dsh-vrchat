@@ -29,7 +29,7 @@ async function main() {
   // and produces a bare ENOENT on the next, which reads as "the check is broken"
   // rather than "DSH lives somewhere else here".
   const { hostRequireFactory } = require("./lib-host-modules.cjs");
-  const requireHost = hostRequireFactory();
+  const requireHost = hostRequireFactory("@deepseek-ai/dsh-skill");
 
   // SKILL_NAME and isSkillName are exported; use them rather than re-deriving the regex.
   const skillPkg = requireHost("@deepseek-ai/dsh-skill");
@@ -166,3 +166,4 @@ main().catch((error) => {
   console.error(error);
   process.exit(1);
 });
+
