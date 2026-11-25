@@ -318,6 +318,7 @@ plugins.push({
       // ALCOM). One skill plus four references, so the catalogue pays 274 characters
       // and the 12 KB of detail is only read when the skill is actually loaded.
       { __JS__: "process.getBuiltinModule('node:url').fileURLToPath(new URL('vendor/vrc-get-cli/', baseUrl))" },
+      { __JS__: "process.getBuiltinModule('node:url').fileURLToPath(new URL('vendor/unitymcp-package-preference-lists/', baseUrl))" },
     ],
   },
 });

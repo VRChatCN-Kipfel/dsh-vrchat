@@ -64,6 +64,7 @@
     "vendor/vrchat-world-codex-skills",
     "vendor/vrchat-editor-skill",
     "vendor/vrc-get-cli",
+    "vendor/unitymcp-package-preference-lists",
     "vendor/vpm-discovery",
     "tools/prepare.js",
     "tools/build-knowledge.mjs",
@@ -91,4 +92,5 @@
     "prepare": "node tools/prepare.js"
   }
 }
+
 
