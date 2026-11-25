@@ -117,6 +117,22 @@ vrc-get resolve -p "<工程>"
 ⚠️ **同一个变量，Node 的 undici 不认。** 那一边要额外 `NODE_USE_ENV_PROXY=1`
 才生效。两套行为相反，别把一边的经验套到另一边。
 
+## 装一个包的顺序：先搜，搜不到才加仓库
+
+**别一上来就 `repo add`。** 顺序反了会引入重复来源，而重复来源不会报错，只会在以后某个
+「为什么装的是这一版」的时刻变成麻烦。
+
+1. **`vrc-get search <名字或 id>`** —— 只在**已添加的仓库**里找。搜到就记下精确包 ID，直接跳第 3 步。
+2. **搜不到才加仓库** —— 找厂商的 VPM 索引 URL。**不知道就问用户，不要猜 URL**。
+   `vrc-get repo add <url>`，然后重搜一次确认现在能解析。
+3. **`vrc-get install <id> [-y] [version]`** —— `-y` 见上节的挂起陷阱。
+4. **`vrc-get info project`** 验证：`Locked Packages` 里出现它才算装上了。
+
+第 4 步不能省。`install` 成功只说明写进了 `dependencies`，而**「要求」和「已装」是两件事**：
+`vpm-manifest.json` 里 `dependencies` 是要求、`locked` 才是已装。只有 `locked` 里有它，
+Unity 打开时才真的能加载。这条也是本插件 `vpm_status` 存在的理由——
+`vrc-get info project` **不打印「要求了但没装」的那批**。
+
 ## 三条最容易踩的
 
 **1. `install` 会写 `dependencies`，`upgrade` 不会。** 源码注释专门强调这一点：
@@ -144,6 +160,17 @@ vrc-get info package <name> --json-format 1
 
 源码里是 `supported @ 1..=1`，传 `2` 直接 `unsupported json version: 2` 退出。
 **其余命令没有 JSON**，只能解析人类可读文本——不要对其他命令乱试 `--json`。
+
+⚠️ **`outdated` 的退出码会骗人。** 拿不到远端仓库时它往 stderr 报错，**stdout 仍然输出
+`[]`、退出码仍然是 0**：
+
+```
+e: fetching remote repo 'https://packages.vrchat.com/curated?download': ... (client error (Connect))
+[]
+```
+
+不看 stderr 就会读成「没有可升级的包」。正确的判据是**先看 stderr 有没有 `e:` 行**，
+再决定这个 `[]` 是「真的没有」还是「没查到」。这条和本插件里「读不到 ≠ 没有」是同一条纪律。
 
 ## 通用行为
 
