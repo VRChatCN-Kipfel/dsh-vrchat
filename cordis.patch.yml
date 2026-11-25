@@ -745,8 +745,11 @@
 
                 | 用户 | 选 | 真正卡住的地方 |
                 |---|---|---|
-                | 能点一下浏览器授权 | **IvanMurzak/Unity-MCP**：工具面最全，自带 CLI，大部分步骤你能替跑 | OAuth |
-                | 不想碰 OAuth / 答不上技术问题 | **CoplayDev/unity-mcp**：步骤少，不需要登录 | 最后一下要在 Unity 菜单里点 |
+                | 默认 | **IvanMurzak/Unity-MCP** 的 **Custom（本地）模式**：无账号、数据不出本机、可离线 | **一步都不用用户做** |
+                | 不想碰这套 | **CoplayDev/unity-mcp**：步骤少 | 最后一下要在 Unity 菜单里点 |
+
+                ⚠️ **别用 IvanMurzak 的 Cloud 模式。** 那是它的默认值，但需要登录、工具调用经第三方中继。
+                **默认值不等于该用的值**——Custom 模式连 `login` 都不用跑。
 
                 **两条会被忽略的硬限制：**
 
@@ -758,6 +761,10 @@
                 **装完别只看退出码。** 三层都要核：`vpm_status` 的 `missing` 为空 → `vrc-get info project`
                 的 `Locked Packages` 里有它（只有 `dependencies` 里有、`locked` 里没有，Unity 打开时加载不了）
                 → Unity Console 无编译错误。前两层全过也可能因为依赖被跳过而挂在第三层。
+
+                **桥连上之后，工具默认只开 13 个（共 21 个）。** **`script-read` 与 `script-update-or-create`
+                默认是关的**——要改脚本，先用 `unity-tool-list` 看清有哪些、再用 `tool-set-visibility` 开需要的，
+                **不要一次全开**。这个判断交给运行时的你，不是让用户去配。
 
                 ### BOOTH 素材：booth-vault-toolhub
 
@@ -869,6 +876,37 @@
 
                 **不要假设某个管理工具一定存在。** 也不要在会话里直接改用户的 profile 配置——
                 那是用户环境，写错会让 DSH 起不来，那种故障用户很难自己恢复。
+
+                ### 你的 Node 是 DSH 自带的那个，不是系统那份
+
+                **这个插件跑在 DSH 里，DSH 自带一个 Node。** 你执行的 JS 就在它上面，
+                `process.execPath` 通常是：
+
+                ```
+                <DSH 安装根>/resources/app.asar.unpacked/node_modules/node/bin/node.exe
+                ```
+
+                **它和用户 PATH 上的 `node` 可能是两个不同的版本。** 判断"有没有 Node"时别只看 PATH——
+                **DSH 能跑起来这件事本身，就说明有一个可用的 Node。**
+
+                **要起子进程跑 npm 生态的东西时，先探清楚再选，不要假定：**
+
+                | 想要 | 先确认 | 说明 |
+                |---|---|---|
+                | `node` | `process.execPath` | **永远可用**，不需要 PATH |
+                | `npm` | `npm --version` | 可能没有；DSH 自带的 Node 目录里**通常不带 npm** |
+                | `pnpm` | `pnpm --version` | 桌面版 DSH 会提供 shim，**可能只有 pnpm 没有 npm** |
+                | `npx` / `corepack` | 同上 | 有 npm 才有 `npx`；`corepack` 是独立的 |
+
+                实测一台 Windows 桌面版：`node` 解析到 DSH 的 shim（走自带 Node），`pnpm` 也是 shim，
+                但 `npm` 指向系统的 `C:\Program Files\nodejs\`。**三个来自三处**——所以"用哪个"必须现场确认。
+
+                **规则：**
+
+                - 需要跑 Node 脚本 → **用 `process.execPath`**，它是唯一确定存在的
+                - 需要装/拉 npm 包 → 先试 `pnpm`，再试 `npm`，**两个都没有就停下来问用户**，别硬猜
+                - **不要在提示词或技能里写死包管理器的绝对路径**——每个人装在哪都不一样
+                - 装全局包时注意：装到系统 npm 里的东西，DSH 自带的 Node **不一定能 require 到**
 
                 ### 告诉用户的三件事
 
