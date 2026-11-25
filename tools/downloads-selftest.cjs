@@ -247,6 +247,20 @@ async function main() {
     await lazyJob.done;
     check("worker 未设 phase 也归为 done", lazyJob.snapshot().phase === mod.PHASE.done, lazyJob.snapshot().phase);
 
+    // ── parseVersion ────────────────────────────────────────────────────
+    //
+    // The regression these pin: `\b(\d+\.\d+\.\d+)` does not match `v24.9.0` at all
+    // (`v` and `2` are both word characters), and on `v9.6.4.0` it matches from
+    // `6.4.0`. Both were live in two modules before this test existed.
+    check("v 前缀能解析", mod.parseVersion("v24.9.0") === "24.9.0", String(mod.parseVersion("v24.9.0")));
+    check("四段版本不取中段", mod.parseVersion("v9.6.4.0") === "9.6.4", String(mod.parseVersion("v9.6.4.0")));
+    check("带预发布后缀", mod.parseVersion("v2.0.0-beta.1") === "2.0.0-beta.1", String(mod.parseVersion("v2.0.0-beta.1")));
+    check("带前缀文字", mod.parseVersion("vrc-get 1.9.2") === "1.9.2", String(mod.parseVersion("vrc-get 1.9.2")));
+    check("裸版本号", mod.parseVersion("1.9.3") === "1.9.3", String(mod.parseVersion("1.9.3")));
+    check("没有版本时返回 null", mod.parseVersion("no version here") === null, String(mod.parseVersion("no version here")));
+    check("空输入返回 null", mod.parseVersion("") === null);
+    check("带换行也能解析", mod.parseVersion("v1.9.2\r\n") === "1.9.2", String(mod.parseVersion("v1.9.2\r\n")));
+
     // ── parseSha256Sums ─────────────────────────────────────────────────
     const sums = mod.parseSha256Sums(
       [
