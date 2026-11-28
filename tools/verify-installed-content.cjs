@@ -14,12 +14,13 @@ const requireFromProfile = loadFromHost;
 const YAML = requireFromProfile("yaml");
 
 const generations = require("./lib-generation.cjs");
-const target = generations.newestGeneration("dsh-vrchat+");
-if (target === null) {
-  console.log("找不到已安装代");
+const installed = generations.resolveInstalled("dsh-vrchat");
+if (installed === null) {
+  console.log("找不到已安装的 dsh-vrchat（既没有 link: 安装，也没有 generation）");
   process.exit(1);
 }
-const pkgRoot = path.join(generations.liveRoot(), target, "node_modules", "dsh-vrchat");
+const target = installed.generation ?? installed.realRoot;
+const pkgRoot = installed.root;
 console.log(`代: ${target}`);
 
 const checks = [];
@@ -52,10 +53,17 @@ if (Array.isArray(patch)) {
   check("含自主边界段", /你的自主边界/.test(prefix));
   check("自主面含改 manifest.json", /Packages\/manifest\.json/.test(prefix));
   check("自主面含 install-unity", /install-unity/.test(prefix));
-  check("自主面含无头启动", /--headless/.test(prefix));
+  // The nine `unity-mcp-cli` commands (including `open --headless`) moved into the
+  // `unitymcp-package-preference-lists` skill when the persona section was compressed
+  // from 54 lines to 24. The persona now POINTS at that skill, so the thing to assert
+  // here is the pointer — asserting `--headless` in the prefix would pin a detail that
+  // deliberately no longer lives there.
+  check("自主面指向桥的选型技能而不是复述命令", /unitymcp-package-preference-lists/.test(prefix));
   check("给出两个 Unity MCP 桥", /IvanMurzak\/Unity-MCP/.test(prefix) && /CoplayDev\/unity-mcp/.test(prefix));
   check("判据是用户能否配合", /用户能不能配合/.test(prefix));
-  check("OAuth 是唯一必须用户的一步", /OAuth/.test(prefix));
+  // 「OAuth 是唯一必须用户的一步」was a wrong claim: Custom mode needs no login at all.
+  // The correction is what matters now — Cloud is the default but not the right choice.
+  check("说明 Cloud 是默认但不该用", /默认值不等于该用的值|别用.*Cloud/i.test(prefix));
   check("不再断言 manifest 必须手点", !/都必须由用户在 Unity 里点/.test(prefix));
   check("提到 BOOTHVAULT_TOOLHUB", /BOOTHVAULT_TOOLHUB/.test(prefix));
   check("BOOTH 需要 cookie 且不许伪造", /cookie/.test(prefix) && /不要伪造/.test(prefix));

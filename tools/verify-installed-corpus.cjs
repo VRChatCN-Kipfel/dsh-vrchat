@@ -13,12 +13,13 @@ const { pathToFileURL } = require("node:url");
 const generationsLib = require("./lib-generation.cjs");
 
 async function main() {
-  const target = generationsLib.newestGeneration("dsh-vrchat+");
-  if (target === null) {
-    console.log("找不到已安装代");
-    process.exit(1);
-  }
-  const pkgRoot = path.join(generationsLib.liveRoot(), target, "node_modules", "dsh-vrchat");
+  const installed = generationsLib.resolveInstalled("dsh-vrchat");
+  if (installed === null) {
+  console.log("找不到已安装的 dsh-vrchat（既没有 link: 安装，也没有 generation）");
+  process.exit(1);
+}
+const target = installed.generation ?? installed.realRoot;
+  const pkgRoot = installed.root;
   console.log(`代: ${target}`);
 
   const checks = [];

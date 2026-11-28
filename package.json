@@ -51,10 +51,14 @@
     },
     "./client": "./client.js",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./typert": {
+      "default": "./typert.js"
+    }
   },
   "files": [
     "index.js",
+    "typert.js",
     "client.js",
     "lib",
     "cordis.patch.yml",
@@ -77,9 +81,11 @@
     },
     "client": {
       "platform": "web",
-      "immediately": true,
       "inject": [
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   },
@@ -90,9 +96,12 @@
   },
   "scripts": {
     "prepare": "node tools/prepare.js"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.5-alpha.1",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.1.2-rc.1 <0.3.0",
+    "@deepseek-ai/dsh-api-remotes": ">=0.1.2-rc.1 <0.3.0",
+    "@deepseek-ai/dsh-client-connection": ">=0.1.2-rc.1 <0.3.0",
+    "@deepseek-ai/dsh-client-ui-settings": ">=0.1.2-rc.1 <0.3.0"
   }
 }
-
-
-
-

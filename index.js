@@ -73,6 +73,7 @@ import {
   probeVrcGetVersion,
 } from "./lib/vcc.js";
 import { readVpmState, renderVpmState } from "./lib/vpm.js";
+import { DshVrchatService } from "./lib/vrchat-service.js";
 
 const name = "vrchat-kb";
 
@@ -403,13 +404,39 @@ const NO_CORPUS_TEXT =
  */
 function apply(ctx, config) {
   assertDataPresent();
-  const data = storeFor();
-  const meta = ensureManifest();
+
   // `preset` = mounted inside the VRChat preset; anything else = plain tools only.
   // There is no global injected section on purpose: a session that never opts
   // into the preset should pay nothing, because opting in is what makes this
   // knowledge relevant. Tools stay available either way.
   const tier = typeof config?.tier === "string" ? config.tier : "tools-only";
+
+  /**
+   * The settings page's Host half: a Typert Remote service named `dshVrchat`.
+   *
+   * WHY THIS IS GATED ON THE TIER. `cordis.patch.yml` mounts this package TWICE — once
+   * as `vrchat-kb` (always on) and once as `vrchat-kb-preset` (inside the preset) — which
+   * is intended: the two instances differ only in whether they inject prompt text.
+   *
+   * But `DshVrchatService` now extends `TypertRemoteService`, whose base constructor
+   * calls `ctx.reflect.provide(name, ...)`. PROVIDING A NAME TWICE IS A HARD ERROR, so an
+   * unconditional `new` made the second mount throw:
+   *
+   *     error vrchat-kb: Error: service "dshVrchat" has been registered at <vrchat-kb>
+   *
+   * That was introduced by the `extends` change: as a plain class, constructing it twice
+   * was harmless. The service belongs to the ALWAYS-ON instance — the preset copy exists
+   * only to add a prompt section and has no business owning a bridge namespace.
+   *
+   * The `lite` tier is what the always-on row uses; `tools-only` is the default when no
+   * tier is configured (a direct mount in a test or a hand-written patch).
+   */
+  if (tier !== "preset") {
+    new DshVrchatService(ctx);
+  }
+
+  const data = storeFor();
+  const meta = ensureManifest();
   const charBudget = Number.isSafeInteger(config?.charBudget) ? config.charBudget : 3200;
   const maxPages = Number.isSafeInteger(config?.maxPages) ? config.maxPages : 4;
   const injectSection = tier === "preset" || tier === "full";

@@ -11,33 +11,40 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const generationsLib = require("./lib-generation.cjs");
 
-const generations = generationsLib.liveRoot();
-
 /**
- * Pick a generation. Default is the NEWEST BY MTIME, never the name-sorted last:
+ * Pick an installed copy. Default is the NEWEST BY MTIME, never the name-sorted last:
  * names embed a version, so string sorting puts `0.9.0` after `0.11.0` and a
  * name-sorted pick silently verifies a stale generation while reporting success.
+ *
+ * A `link:` install is preferred when present, because that is the shape a development
+ * loop uses and it is the copy actually running. Passing a `name` still narrows a
+ * generation search, for verifying an older build on purpose.
  */
-function pickGeneration(name) {
-  if (!fs.existsSync(generations)) return null;
-  if (name !== undefined) {
-    const match = fs
-      .readdirSync(generations)
-      .find((entry) => entry.startsWith("dsh-vrchat+") && entry.includes(name));
-    return match ?? null;
-  }
-  return generationsLib.newestGeneration("dsh-vrchat+");
+function pickInstalled(name) {
+  const linked = generationsLib.resolveInstalled("dsh-vrchat");
+  if (linked !== null && linked.shape === "link" && name === undefined) return linked;
+
+  const live = generationsLib.liveRoot();
+  if (!fs.existsSync(live)) return linked;
+  const entries = fs.readdirSync(live).filter((entry) => entry.startsWith("dsh-vrchat+"));
+  const chosen =
+    name !== undefined
+      ? entries.find((entry) => entry.includes(name)) ?? null
+      : generationsLib.newestGeneration("dsh-vrchat+");
+  if (chosen === null) return linked;
+  const root = path.join(live, chosen, "node_modules", "dsh-vrchat");
+  return { shape: "generation", generation: chosen, root, realRoot: root, version: generationsLib.versionOf(root) };
 }
 
 async function main() {
-  const name = pickGeneration(process.argv[2]);
-  if (name === null) {
-    console.log("找不到已安装代");
+  const installed = pickInstalled(process.argv[2]);
+  if (installed === null) {
+    console.log("找不到已安装的 dsh-vrchat（既没有 link: 安装，也没有 generation）");
     process.exitCode = 1;
     return;
   }
-  const pkgRoot = path.join(generations, name, "node_modules", "dsh-vrchat");
-  console.log(`代: ${name}`);
+  const pkgRoot = installed.root;
+  console.log(`安装: ${installed.shape}  ${installed.realRoot}${installed.version ? `  v${installed.version}` : ""}`);
 
   const checks = [];
   const check = (label, ok, detail) => checks.push({ label, ok, detail });
@@ -54,9 +61,18 @@ async function main() {
   }
 
   // 2. zod resolves from the INSTALLED tree (the workspace lacks it)
-  const zodDir = path.join(generations, name, "node_modules", "zod");
-  check("zod 随包安装", fs.existsSync(zodDir), zodDir.length > 0 ? "present" : "missing");
-  if (fs.existsSync(zodDir)) {
+  //
+  // `zod` is a dependency of the package, so with a `link:` install it lives in the
+  // SOURCE tree's node_modules, not beside the junction. Look there first, then fall
+  // back to the generation layout.
+  const zodCandidates = [
+    path.join(installed.realRoot, "node_modules", "zod"),
+    path.join(path.dirname(installed.root), "zod"),
+    path.join(generationsLib.liveRoot(), installed.generation ?? "", "node_modules", "zod"),
+  ].filter((candidate) => candidate.length > 0 && fs.existsSync(candidate));
+  const zodDir = zodCandidates[0] ?? null;
+  check("zod 随包安装", zodDir !== null, zodDir ?? zodCandidates.join(" | "));
+  if (zodDir !== null) {
     try {
       const zod = await import(pathToFileURL(path.join(zodDir, "index.js")).href);
       const api = zod.z ?? zod.default;

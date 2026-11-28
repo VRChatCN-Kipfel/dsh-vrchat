@@ -240,7 +240,8 @@ async function main() {
       inEffect: { dir: "C:\\mine" },
       onPath: { present: true, position: "front", index: 0 },
     });
-    check("两份都列出来", /WinGet/.test(text) && /本插件管理/.test(text), text);
+    check("两份都列出来", /WinGet/.test(text) && /由 dsh-vrchat 管理/.test(text), text);
+  check("每条副本都有归属", (text.match(/由\s*(?:外部环境|dsh-vrchat)\s*管理/g) ?? []).length === 2, text);
     check("报出版本不一致", /版本不一致/.test(text), text);
 
     const brokenText = mod.renderDetection({

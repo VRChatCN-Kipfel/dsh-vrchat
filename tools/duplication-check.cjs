@@ -49,6 +49,11 @@ async function loadSectionText(source) {
     tools: { register: () => () => {} },
     effect: (fn) => (fn(), () => {}),
     get: () => undefined,
+    // `apply()` constructs the Typert Remote service, whose base constructor calls
+    // `ctx.reflect.provide(name, instance)`. Without this the construction throws
+    // `Cannot read properties of null (reading 'reflect')` before `apply()` gets to the
+    // section this script actually measures.
+    reflect: { provide: () => {} },
   };
 
   // `tier: preset` is the only configuration that registers a section at all.

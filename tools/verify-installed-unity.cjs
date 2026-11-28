@@ -3,8 +3,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const generationsLib = require("./lib-generation.cjs");
 
-const target = generationsLib.newestGeneration("dsh-vrchat+");
-const file = path.join(generationsLib.liveRoot(), target, "node_modules", "dsh-vrchat", "lib", "unity-status.js");
+const installed = generationsLib.resolveInstalled("dsh-vrchat");
+if (installed === null) {
+  console.log("找不到已安装的 dsh-vrchat（既没有 link: 安装，也没有 generation）");
+  process.exit(1);
+}
+const file = path.join(installed.root, "lib", "unity-status.js");
 const text = fs.readFileSync(file, "utf8");
 
 // Strip comments so documentation about NOT scanning does not count as scanning.
@@ -17,7 +21,8 @@ const code = text
 const checks = [];
 const check = (name, ok, detail) => checks.push({ name, ok, detail });
 
-console.log(`代: ${target}`);
+console.log(`安装: ${installed.shape}  ${installed.realRoot}`);
+console.log(`版本: ${installed.version ?? "未知"}`);
 console.log(`文件: ${text.length} 字符`);
 
 check("含桥接模板表", /BRIDGE_TEMPLATES/.test(code));

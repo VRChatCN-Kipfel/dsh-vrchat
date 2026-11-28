@@ -12,13 +12,27 @@ const requireFromProfile = loadFromHost;
 const YAML = requireFromProfile("yaml");
 const generations = require("./lib-generation.cjs");
 
-/** Absolute path of the newest installed package directory. */
-function installedPackageDir() {
-  const target = generations.newestGeneration("dsh-vrchat+");
-  if (target === null) return null;
+/**
+ * Where the installed copy of this plugin actually is.
+ *
+ * TWO SHAPES EXIST and this used to know only the generation one, so every caller
+ * reported 「找不到已安装代」 as soon as the plugin was installed with
+ * `dsh plugin add <pkg>@link:<path>` — a false "not installed" for a plugin that is
+ * installed and running. `resolveInstalled` handles both.
+ *
+ * `generation` is kept in the return shape because callers print it as a label; for a
+ * `link:` install it is null and `dir` is the junction path, whose `realRoot` points at
+ * the source tree.
+ */
+function installedPackageDir(packageName = "dsh-vrchat") {
+  const found = generations.resolveInstalled(packageName);
+  if (found === null) return null;
   return {
-    generation: target,
-    dir: path.join(generations.liveRoot(), target, "node_modules", "dsh-vrchat"),
+    generation: found.generation ?? null,
+    shape: found.shape,
+    dir: found.root,
+    realDir: found.realRoot,
+    version: found.version,
   };
 }
 

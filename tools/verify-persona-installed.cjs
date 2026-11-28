@@ -4,12 +4,13 @@ const path = require("node:path");
 const { loadFromHost } = require("./lib-host-require.cjs");
 const generationsLib = require("./lib-generation.cjs");
 
-const target = generationsLib.newestGeneration("dsh-vrchat+");
-if (target === null) {
-  console.log("找不到已安装代");
+const installed = generationsLib.resolveInstalled("dsh-vrchat");
+if (installed === null) {
+  console.log("找不到已安装的 dsh-vrchat（既没有 link: 安装，也没有 generation）");
   process.exit(1);
 }
-const pkgRoot = path.join(generationsLib.liveRoot(), target, "node_modules", "dsh-vrchat");
+const target = installed.generation ?? installed.realRoot;
+const pkgRoot = installed.root;
 console.log(`代: ${target}`);
 
 const requireFromProfile = loadFromHost;
@@ -81,7 +82,18 @@ if (typeof prefix === "string") {
   check("保留加粗", prefix.includes("**PC 与 Quest"));
   check("续行未截断", prefix.includes("SendCustomEventDelayedSeconds"));
   check("提到四个工具", ["vrchat_kb_api", "vrchat_kb_grep", "vrchat_kb_read", "vrchat_kb_scan"].every((t) => prefix.includes(t)));
-  check("无转义残留", !prefix.includes("\\n"));
+  // 「无转义残留」was checking `!prefix.includes("\\n")` — two characters, backslash then
+  // n. That is also what a Windows path looks like: the persona now names
+  // `C:\Program Files\nodejs\`, whose trailing `\n` is a directory separator followed by
+  // a letter, not an escape. The assertion had to say what it actually meant: a literal
+  // TWO-character sequence standing where a real newline belongs. Requiring it to sit
+  // next to more text on the same line (no real newline around it) separates the two.
+  const literalEscape = /[^\n]\\n[^\n]/;
+  check(
+    "无转义残留（字面 \\n 不是 Windows 路径的一部分）",
+    !literalEscape.test(prefix.replace(/`[^`]*`/g, "")),
+    (prefix.match(/[^\n]\\n[^\n]/g) ?? []).slice(0, 2).join(" | "),
+  );
 }
 
 const suffix = persona?.config?.suffix;
@@ -90,7 +102,9 @@ if (typeof suffix === "string") {
   check("suffix 含红线标题", suffix.includes("# VRChat 硬约束与领域知识"));
   check("suffix 含 10 条红线", (suffix.match(/^\| \d+ \|/gm) ?? []).length >= 10);
   check("suffix 含域块分隔", suffix.includes("\n---\n"));
-  check("suffix 无转义残留", !suffix.includes("\\n"));
+  // Same correction as the prefix: strip code spans first, so a Windows path inside
+  // backticks cannot be mistaken for a stray escape sequence.
+  check("suffix 无转义残留", !/[^\n]\\n[^\n]/.test(suffix.replace(/`[^`]*`/g, "")));
 }
 
 const dataPersona = path.join(pkgRoot, "data", "persona-prefix.txt");

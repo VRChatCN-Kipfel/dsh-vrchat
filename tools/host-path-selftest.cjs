@@ -142,7 +142,7 @@ async function main() {
       ours: bin,
       entries: [{ path: path.join(bin, "vrc-get.exe"), dir: bin, index: 0 }],
     });
-    check("渲染标出本插件管理", /本插件管理/.test(text), text);
+    check("渲染标出由 dsh-vrchat 管理", /由 dsh-vrchat 管理/.test(text), text);
 
     const text2 = mod.renderToolResolution({
       exe: "vrc-get",
@@ -152,11 +152,16 @@ async function main() {
         { path: "C:\\WinGet\\Links\\vrc-get.exe", dir: "C:\\WinGet\\Links", index: 5 },
       ],
     });
-    check("两份都报出来", /WinGet/.test(text2) && /本插件管理/.test(text2), text2);
+    check("两份都报出来", /WinGet/.test(text2) && /由 dsh-vrchat 管理/.test(text2), text2);
+  // Every listed copy must carry an owner tag. A bare path reads as "unknown", and
+  // "unknown" beside a 未安装 line is how a present tool looks missing.
+  check("每条副本都有归属标注", (text2.match(/由\s*(?:外部环境|dsh-vrchat)\s*管理/g) ?? []).length === 2, text2);
     check("明说第一份才生效", /实际生效的是第一份/.test(text2), text2);
 
     const text3 = mod.renderToolResolution({ exe: "vrc-get", entries: [], checkedDirs: "12" });
-    check("全无时说实话", /不在 PATH 里/.test(text3) && /12/.test(text3), text3);
+    // 文案改成了「未安装（PATH 里没有，查过 N 个目录）」——原来的「不在 PATH 里」是一句
+  // 只讲位置的话，读者仍不知道到底有没有。现在一句话同时给出结论（未安装）和依据。
+  check("全无时说实话", /未安装/.test(text3) && /PATH 里没有/.test(text3) && /12/.test(text3), text3);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
