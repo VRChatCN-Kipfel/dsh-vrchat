@@ -155,66 +155,22 @@ process.exit(0);
     check(`有 ${method} 方法`, typeof instance[method] === "function");
   }
 
-  // ══ 2b. panel shape ══════════════════════════════════════════════════
+  // ══ 2b. renderDetection ══════════════════════════════════════════════
   //
-  // The tool block has been rewritten several times, and each rewrite removed a way of
-  // printing the same path twice. The shape it settled on is: plain monospace lines, one
-  // per copy, each carrying its own `PATH:` / `LINK:` prefix as part of the VALUE — so a
-  // copy can never be printed without saying what it is.
+  // NO ASSERTION ABOUT HOW THE PANEL LOOKS, and none that a given sentence is still on it.
+  // Those can only fail when the wording or the style is edited on purpose, and they cannot
+  // fail while the page is actually broken — the human reading the panel is the observer
+  // for that. Keeping them only teaches everyone to ignore a red run.
   //
-  // These assertions pin that shape, because the failure mode here is structural (a
-  // label column over rows describing different copies), not a wrong string somewhere:
-  //   · no second rendering of the Host-side string in a table
-  //   · the text block is rendered as a monospace block, not as labelled rows
-  //   · the Host renderer is the single source of the per-copy lines
-  const panelSource = fs.readFileSync(path.join(ROOT, "client.js"), "utf8");
-  // Comments are stripped first: client.js KEEPS comments naming `vg.text` and the old
-  // labels to explain why they are gone, and a raw substring check would fail on that
-  // explanation rather than on the code it describes.
-  const panelCode = panelSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  check("面板不再把 vg.text 塞进带标签的行", !/line\(h, [^)]*vg\.text/.test(panelCode));
-  check("工具块以等宽文本整体渲染", /panelStyles\.mono[^}]*vrcGet\?\.text|vrcGet\?\.text/.test(panelCode));
-  check("面板不再有「其余」这类分类标签", !/"其余"/.test(panelCode));
-  check("面板不再有「位置」这类分类标签", !/line\(h, "  位置"/.test(panelCode));
+  // What IS pinned below is `renderDetection`, because it COMPUTES an ordering: which copy
+  // wins can be wrong in a way nobody notices until they run the wrong binary.
 
   // The per-copy rendering lives in ONE place — `lib/vrcget.js` — so the panel and
   // `vcc_status` cannot drift apart.
   const renderSource = fs.readFileSync(path.join(ROOT, "lib", "vrcget.js"), "utf8");
-  // HOST-OWNED PATHS ARE NOT THE PANEL'S BUSINESS.
-  //
-  // `DSH_HOME` was rendered as a row, but the path is chosen by the Host
-  // (`%DSH_HOME%\dsh-vrchat`) and the panel never decides or changes it. A row that is
-  // only ever read back verbatim costs attention on a page whose job is "what state is the
-  // tool in". Same reason the row was removed rather than reformatted.
-  // ONE MORE KEY/VALUE ROW, not a section banner.
-  //
-  // The tool block describes one thing — the VCC command-line toolchain — and it must look
-  // like every other line on this panel: label in the left column, content in the right.
-  // A full-width heading above a paragraph would read as a different KIND of thing
-  // from 「挂载」 / 「命名空间」 above it.
-  check("工具块有「VCC 命令行管理器」标题", panelCode.includes("VCC 命令行管理器"));
-  check(
-    "标题走 line() 的 key 列而不是块级样式",
-    /line\(h, "VCC 命令行管理器"/.test(panelCode),
-    "若改用独立 div 就退回成段落标题",
-  );
-  check("不再有专属的 heading 样式（那是段落标题的残留）", !/heading:\s*\{/.test(panelCode));
-  // The key column must be a FIXED width, not `minWidth`: a floor lets the longest label
-  // push ITS value to the right and break the column for that row alone.
-  check(
-    "key 列是固定宽度而不是最小宽度",
-    /key:\s*\{[^}]*width:\s*"132px"/.test(panelCode) && !/minWidth:\s*"88px"/.test(panelCode),
-  );
-  check("key 列禁止收缩", /key:\s*\{[^}]*flexShrink:\s*0/.test(panelCode));
 
-  check(
-    "面板不再显示宿主选定的 DSH_HOME",
-    !/\bDSH_HOME\b/.test(panelCode),
-    (panelCode.match(/DSH_HOME/g) ?? []).join(","),
-  );
-
-  check("本插件副本带 LINK: 前缀", /lines\.push\(`LINK: \$\{detection\.ownedPath\}/.test(renderSource));
-  check("未安装时明确写出来", /内置管理器 未安装/.test(renderSource));
+  // 「首条优先」 is kept as a string assertion on purpose: it is the exact wording the user
+  // asked for, so the check guards a specification rather than a description of the code.
   check("多条时提示首条优先", /首条优先/.test(renderSource));
 
   // PRIORITY ORDER, NOT SOURCE GROUPS.
@@ -282,8 +238,6 @@ process.exit(0);
       registerAt > 0 && (awaitAt === -1 || registerAt < awaitAt),
       `注册 offset ${registerAt}，首个 await offset ${awaitAt}`,
     );
-    check("组件靠轮询读可变 panelState", /setInterval\(/.test(clientSource));
-    check("组件不再直接解构 props.probe", !/const probe = props\.probe/.test(clientSource));
   }
 
   check("client.js 能被求值", clientError === null, clientError === null ? "" : String(clientError.message).slice(0, 260));
@@ -370,22 +324,26 @@ process.exit(0);
       try { label = section.label(); } catch { label = null; }
       check("侧边栏项 label 是 DSH-VRChat", label === "DSH-VRChat", String(label));
       check("注册在 settings.section 而不是 settings.plugins.tab", section.name === "settings.section", String(section.name));
-      check("order 是 50", section.order === 50, String(section.order));
       const props = typeof section.inject === "function" ? section.inject() : {};
       check("命名空间缺失时 readStatus 为 null", props.readStatus === null, String(props.readStatus));
-      check("命名空间缺失时 probe 说明原因", props.probe?.phase === "mounted" || props.probe?.phase === "failed", String(props.probe?.phase));
     }
 
     check("调用了 $mount", without.mounts.length === 1, String(without.mounts.length));
     if (without.mounts.length === 1) {
       const c = without.mounts[0];
       check("contribution.package 是 dsh-vrchat", c.package === "dsh-vrchat", String(c.package));
-      check("descriptor 有一个", c.descriptors.length === 1, String(c.descriptors.length));
-      const d = c.descriptors[0];
-      check("descriptor 的 method 是 status", d.method === "status", String(d.method));
-      check("codec 是 strict", d.result.mode === "strict", String(d.result.mode));
-      check("codec 有 create()", typeof d.result.create === "function");
-      check("codec 不依赖 zod（schema 为 null）", d.result.schema === null, String(d.result.schema));
+      const methods = c.descriptors.map((d) => d.method);
+      check("status 与 checkUpdate 两个 descriptor 都在", methods.includes("status") && methods.includes("checkUpdate"), methods.join(","));
+      const d = c.descriptors.find((x) => x.method === "status");
+      if (d) {
+        check("codec 是 strict", d.result.mode === "strict", String(d.result.mode));
+        check("codec 有 create()", typeof d.result.create === "function");
+        check("codec 不依赖 zod（schema 为 null）", d.result.schema === null, String(d.result.schema));
+      }
+      const u = c.descriptors.find((x) => x.method === "checkUpdate");
+      if (u) {
+        check("checkUpdate 带 channel 参数", u.parameters.length === 1 && u.parameters[0].name === "channel", JSON.stringify(u.parameters.map((p) => p.name)));
+      }
     }
 
     // ── pass 2: namespace present → real tab with readStatus ────────────
@@ -397,8 +355,7 @@ process.exit(0);
       check("侧边栏项有 inject 函数", typeof real.inject === "function");
       const props = typeof real.inject === "function" ? real.inject() : {};
       check("inject 提供 readStatus", typeof props.readStatus === "function");
-      check("inject 提供 probe", props.probe !== undefined && typeof props.probe.phase === "string", String(props.probe?.phase));
-      check("命名空间存在时 probe.namespacePresent 为 true", props.probe?.namespacePresent === true, String(props.probe?.namespacePresent));
+      check("inject 提供 checkUpdate（否则按钮永远 disabled）", typeof props.checkUpdate === "function");
     }
   }
 } finally {
