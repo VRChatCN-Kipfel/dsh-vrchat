@@ -74,6 +74,8 @@ import {
 } from "./lib/vcc.js";
 import { readVpmState, renderVpmState } from "./lib/vpm.js";
 import { DshVrchatService } from "./lib/vrchat-service.js";
+import { attachVrcGet, detachVrcGet, vrcGetExeName } from "./lib/vrcget.js";
+import { binDir } from "./lib/downloads.js";
 
 const name = "vrchat-kb";
 
@@ -412,27 +414,48 @@ function apply(ctx, config) {
   const tier = typeof config?.tier === "string" ? config.tier : "tools-only";
 
   /**
-   * The settings page's Host half: a Typert Remote service named `dshVrchat`.
-   *
-   * WHY THIS IS GATED ON THE TIER. `cordis.patch.yml` mounts this package TWICE — once
-   * as `vrchat-kb` (always on) and once as `vrchat-kb-preset` (inside the preset) — which
-   * is intended: the two instances differ only in whether they inject prompt text.
-   *
-   * But `DshVrchatService` now extends `TypertRemoteService`, whose base constructor
-   * calls `ctx.reflect.provide(name, ...)`. PROVIDING A NAME TWICE IS A HARD ERROR, so an
-   * unconditional `new` made the second mount throw:
+   * `cordis.patch.yml` mounts this package TWICE — once as
+   * `vrchat-kb` (always on) and once as `vrchat-kb-preset` (inside the preset). The two
+   * differ only in whether they inject prompt text, but `TypertRemoteService` calls
+   * `ctx.reflect.provide(name, ...)` in its constructor and providing a name twice is a
+   * hard error, so constructing the service unconditionally makes the second mount throw:
    *
    *     error vrchat-kb: Error: service "dshVrchat" has been registered at <vrchat-kb>
    *
-   * That was introduced by the `extends` change: as a plain class, constructing it twice
-   * was harmless. The service belongs to the ALWAYS-ON instance — the preset copy exists
-   * only to add a prompt section and has no business owning a bridge namespace.
-   *
-   * The `lite` tier is what the always-on row uses; `tools-only` is the default when no
-   * tier is configured (a direct mount in a test or a hand-written patch).
+   * The service belongs to the ALWAYS-ON instance; the preset copy adds a prompt section
+   * and has no business owning a bridge namespace. `lite` is what the always-on row uses,
+   * and `tools-only` is the default when no tier is configured.
    */
   if (tier !== "preset") {
     new DshVrchatService(ctx);
+  }
+
+  /**
+   * Attach our own `bin` to the process PATH, if we own a copy.
+   *
+   * UNCONDITIONAL WHILE THE COPY EXISTS: a copy installed by a previous session would
+   * otherwise sit in `%DSH_HOME%\dsh-vrchat\bin` unused while a stale system copy answered
+   * every bare `vrc-get` — "present but not in effect", the state the panel has to report
+   * and should never have to.
+   *
+   * PROCESS-SCOPED ONLY: `process.env`, no `setx`, no registry, no user environment
+   * variable — stopping DSH stops the injection, and nothing outlives this process.
+   *
+   * Attachment, never a download: a plugin load must not start a 10 MB fetch.
+   * `prependToHostPath` refuses cleanly when the directory or the exe is missing, so an
+   * absent copy is a no-op rather than an error.
+   *
+   * Registered on the context so the injection is undone when the plugin unloads: a stale
+   * front-of-PATH entry keeps sending `vrc-get` to a directory nobody maintains.
+   */
+  if (tier !== "preset") {
+    const env = process.env;
+    const attached = attachVrcGet({ env });
+    if (attached.added) {
+      ctx.effect(() => () => {
+        detachVrcGet({ dir: attached.dir ?? binDir(env), exe: vrcGetExeName(), env });
+      });
+    }
   }
 
   const data = storeFor();
@@ -453,13 +476,11 @@ function apply(ctx, config) {
   /**
    * The injected section is a SHORT runtime note, not a copy of the red lines.
    *
-   * It used to re-emit `t0-core + always-load` — which the persona's suffix
-   * already carries verbatim (measured: 99.6% overlap, ~2700–4000 duplicated
-   * tokens on every preset session). Two copies of the same constraints also
-   * risk contradicting each other the moment one side is edited.
-   *
-   * So the red lines live in exactly one place (the preset suffix, order 10200,
-   * the last word in the prompt) and this section carries only what the suffix
+   * Re-emitting `t0-core + always-load` here would duplicate the persona's suffix
+   * verbatim (measured: 99.6% overlap, ~2700–4000 tokens on every preset session), and
+   * two copies of the same constraints risk contradicting each other the moment one side
+   * is edited. So the red lines live in exactly one place — the preset suffix, order
+   * 10200, the last word in the prompt — and this section carries only what the suffix
    * cannot: which build is loaded, and where to look when the answer is missing.
    */
   const sectionText = [

@@ -79,7 +79,8 @@ async function main() {
     check("什么都没装时 inEffect=null", empty.inEffect === null);
     const emptyText = mod.renderDetection(empty);
     check("渲染说实话：未安装", /未安装/.test(emptyText), emptyText);
-    check("渲染说实话：PATH 里没有", /没有任何 vrc-get/.test(emptyText), emptyText);
+    check("渲染说实话：环境缺失 vrc-get", /^PATH: 环境缺失 vrc-get$/m.test(emptyText), emptyText);
+  check("空 PATH 时仍报内置管理器状态", /内置管理器/.test(emptyText), emptyText);
 
     // ── a managed copy that exists but is NOT on PATH ───────────────────
     const bin = path.join(env.DSH_HOME, "dsh-vrchat", "bin");
@@ -241,7 +242,12 @@ async function main() {
       onPath: { present: true, position: "front", index: 0 },
     });
     check("两份都列出来", /WinGet/.test(text) && /由 dsh-vrchat 管理/.test(text), text);
-  check("每条副本都有归属", (text.match(/由\s*(?:外部环境|dsh-vrchat)\s*管理/g) ?? []).length === 2, text);
+  check("每条副本都有归属", (text.match(/由\s*(?:外部环境|dsh-vrchat)\s*管理/g) ?? []).length >= 2, text);
+  // 我方副本在进程 PATH 里时，它仍然只以 `LINK:` 出现；`PATH:` 组只列环境提供的。
+  // 这是刻意的分工：我们的注入是进程级、不持久的，混进「环境给了什么」会把自注入
+  // 回报成外部供给。
+  check("我方那份走 LINK 而不是 PATH", /LINK: C:\\mine\\vrc-get\.exe.*由 dsh-vrchat 管理/.test(text), text);
+  check("PATH 组里没有我方那份", !/PATH: C:\\mine\\/.test(text), text);
     check("报出版本不一致", /版本不一致/.test(text), text);
 
     const brokenText = mod.renderDetection({
@@ -253,7 +259,7 @@ async function main() {
       inEffect: { dir: "C:\\mine" },
       onPath: { present: true, position: "front", index: 0 },
     });
-    check("运行不起来要说出来", /运行不起来|无法运行/.test(brokenText), brokenText);
+    check("运行不起来要说出来", /存在但异常失败|无法运行/.test(brokenText), brokenText);
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }

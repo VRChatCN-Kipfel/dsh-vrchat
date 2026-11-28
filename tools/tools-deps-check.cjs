@@ -148,10 +148,37 @@ check("unity 的命令是固定只读枚举", /Get-CimInstance Win32_Process/.te
 // ── tier ↔ injection contract ──────────────────────────────────────────────
 //
 // The whole design rests on one sentence: TOOLS ARE ALWAYS AVAILABLE, INJECTION
-// IS PRESET-GATED. Two configs express it, and a one-character edit silently
-// breaks it — `|| tier === "lite"` used to be there, which made the always-on
-// row inject the red lines after all. Assert the contract, not the intent.
-const applyBlock = source.slice(source.indexOf("function apply("), source.indexOf("function apply(") + 4000);
+// IS PRESET-GATED. Two configs express it, and a one-character edit breaks it
+// silently. Assert the contract, not the intent.
+//
+// THE EXTRACTED REGION IS BOUNDED BY THE FUNCTION, NOT BY A CHARACTER COUNT: a fixed
+// width makes every unrelated edit a potential silent disable — the mutation a later
+// assertion guards can fall outside the window while the check still reports PASS.
+// So the region runs from `function apply(` to the NEXT top-level `function`, and an
+// unterminated region is reported instead of being swallowed by `slice`'s clamping.
+function regionOfFunction(text, name) {
+  const start = text.indexOf(`function ${name}(`);
+  if (start < 0) return { text: "", found: false, reason: "函数不存在" };
+  const rest = text.slice(start + 1);
+  const nextTop = rest.search(/\n(?:export )?(?:async )?function \w+\(/);
+  const end = nextTop < 0 ? text.length : start + 1 + nextTop;
+  return { text: text.slice(start, end), found: true, reason: `${end - start} 字符` };
+}
+
+const applyRegion = regionOfFunction(source, "apply");
+const applyBlock = applyRegion.text;
+check(
+  "找到 apply() 的完整函数体",
+  applyRegion.found && applyBlock.length > 1000,
+  applyRegion.reason,
+);
+// The assertions below only hold if the region really contains what they inspect. Without
+// this, a shrinking region would make them vacuous rather than failing.
+check(
+  "apply 区域覆盖到 sectionText 与 tier 缺省",
+  /const sectionText = \[/.test(applyBlock) && /typeof config\?\.tier/.test(applyBlock),
+  `${applyBlock.length} 字符`,
+);
 
 check(
   "injectSection 只认 preset / full",
@@ -168,10 +195,8 @@ check(
   /typeof config\?\.tier === "string" \? config\.tier : "tools-only"/.test(applyBlock),
   "缺省也必须落在不注入那一侧",
 );
-// `blockKey` used to select which block to inject, so it had to agree with
-// `injectSection`. The section is now a short status note rather than a block
-// copy, so `blockKey` is gone — assert the REPLACEMENT contract instead: the
-// section must not re-emit either block, or the duplication returns.
+// The section is a short status note, not a copy of the injected blocks. Assert that
+// it does not re-emit either block, or the duplication returns.
 check(
   "section 不再按 blockKey 复制注入块",
   !/const blockKey =/.test(applyBlock),

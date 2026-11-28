@@ -8,11 +8,9 @@
  * EVERY TEMPORARY FILE LIVES UNDER D:\.cache, NOT THE WORKSPACE. That is not tidiness —
  * on this machine, deleting a file inside `D:\新建文件夹 (2)` kills the process with
  * `0xC0000409` (STATUS_STACK_BUFFER_OVERRUN), reproducibly, while the identical
- * write+delete under an ASCII path exits cleanly. An earlier version of this check wrote
- * its scratch files into the workspace and interpreted the resulting crash as a
- * property of the code under test; it even granted itself a passing assertion for it.
- * Keeping scratch files out of the CJK path removes the confound entirely, so a
- * non-zero exit here can only mean the check itself failed.
+ * write+delete under an ASCII path exits cleanly. Keeping scratch files out of the CJK
+ * path removes the confound entirely, so a non-zero exit here can only mean the check
+ * itself failed.
  *
  * Usage: node tools/settings-wire-check.mjs
  */
@@ -159,22 +157,98 @@ process.exit(0);
 
   // ══ 2b. panel shape ══════════════════════════════════════════════════
   //
-  // The panel used to render 「工具解析」 as a monospace dump of `vg.text`, which
-  // restated the two rows above it — the same path, version and owner printed twice.
-  // These assertions pin the SHAPE so the duplication cannot come back:
-  //   · no second rendering of the Host-side string
-  //   · the winning path is labelled `PATH` (that is the question being answered)
-  //   · extra copies still get listed, because hiding them is the omission this
-  //     repository keeps refusing to make
+  // The tool block has been rewritten several times, and each rewrite removed a way of
+  // printing the same path twice. The shape it settled on is: plain monospace lines, one
+  // per copy, each carrying its own `PATH:` / `LINK:` prefix as part of the VALUE — so a
+  // copy can never be printed without saying what it is.
+  //
+  // These assertions pin that shape, because the failure mode here is structural (a
+  // label column over rows describing different copies), not a wrong string somewhere:
+  //   · no second rendering of the Host-side string in a table
+  //   · the text block is rendered as a monospace block, not as labelled rows
+  //   · the Host renderer is the single source of the per-copy lines
   const panelSource = fs.readFileSync(path.join(ROOT, "client.js"), "utf8");
-  // Comments are stripped first: client.js KEEPS a comment naming `vg.text` to explain
-  // why it is no longer rendered, and a raw substring check would fail on that
+  // Comments are stripped first: client.js KEEPS comments naming `vg.text` and the old
+  // labels to explain why they are gone, and a raw substring check would fail on that
   // explanation rather than on the code it describes.
   const panelCode = panelSource.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  check("面板不再渲染 vg.text（与上面几行重复）", !/vg\.text/.test(panelCode));
-  check("沿用 PATH 作为位置标签", /line\(h, "PATH", vg\.inEffectPath/.test(panelSource));
-  check("其余副本仍会列出", /其余/.test(panelSource) && /vg\.copies\.slice\(1\)/.test(panelSource));
-  check("不在 PATH 但本插件有时也会说", /存在但不在 PATH/.test(panelSource));
+  check("面板不再把 vg.text 塞进带标签的行", !/line\(h, [^)]*vg\.text/.test(panelCode));
+  check("工具块以等宽文本整体渲染", /panelStyles\.mono[^}]*vrcGet\?\.text|vrcGet\?\.text/.test(panelCode));
+  check("面板不再有「其余」这类分类标签", !/"其余"/.test(panelCode));
+  check("面板不再有「位置」这类分类标签", !/line\(h, "  位置"/.test(panelCode));
+
+  // The per-copy rendering lives in ONE place — `lib/vrcget.js` — so the panel and
+  // `vcc_status` cannot drift apart.
+  const renderSource = fs.readFileSync(path.join(ROOT, "lib", "vrcget.js"), "utf8");
+  // HOST-OWNED PATHS ARE NOT THE PANEL'S BUSINESS.
+  //
+  // `DSH_HOME` was rendered as a row, but the path is chosen by the Host
+  // (`%DSH_HOME%\dsh-vrchat`) and the panel never decides or changes it. A row that is
+  // only ever read back verbatim costs attention on a page whose job is "what state is the
+  // tool in". Same reason the row was removed rather than reformatted.
+  // ONE MORE KEY/VALUE ROW, not a section banner.
+  //
+  // The tool block describes one thing — the VCC command-line toolchain — and it must look
+  // like every other line on this panel: label in the left column, content in the right.
+  // A full-width heading above a paragraph would read as a different KIND of thing
+  // from 「挂载」 / 「命名空间」 above it.
+  check("工具块有「VCC 命令行管理器」标题", panelCode.includes("VCC 命令行管理器"));
+  check(
+    "标题走 line() 的 key 列而不是块级样式",
+    /line\(h, "VCC 命令行管理器"/.test(panelCode),
+    "若改用独立 div 就退回成段落标题",
+  );
+  check("不再有专属的 heading 样式（那是段落标题的残留）", !/heading:\s*\{/.test(panelCode));
+  // The key column must be a FIXED width, not `minWidth`: a floor lets the longest label
+  // push ITS value to the right and break the column for that row alone.
+  check(
+    "key 列是固定宽度而不是最小宽度",
+    /key:\s*\{[^}]*width:\s*"132px"/.test(panelCode) && !/minWidth:\s*"88px"/.test(panelCode),
+  );
+  check("key 列禁止收缩", /key:\s*\{[^}]*flexShrink:\s*0/.test(panelCode));
+
+  check(
+    "面板不再显示宿主选定的 DSH_HOME",
+    !/\bDSH_HOME\b/.test(panelCode),
+    (panelCode.match(/DSH_HOME/g) ?? []).join(","),
+  );
+
+  check("本插件副本带 LINK: 前缀", /lines\.push\(`LINK: \$\{detection\.ownedPath\}/.test(renderSource));
+  check("未安装时明确写出来", /内置管理器 未安装/.test(renderSource));
+  check("多条时提示首条优先", /首条优先/.test(renderSource));
+
+  // PRIORITY ORDER, NOT SOURCE GROUPS.
+  //
+  // `copies` comes from `findOnPath`, which walks the process PATH front to back, so the
+  // array is already in resolution order and `copies[0]` is the copy that runs. Grouping
+  // it into "ours, then the environment" threw that away — and since `prependToHostPath`
+  // inserts our `bin` at the FRONT, ours is usually index 0, so printing it last said the
+  // opposite of the truth.
+  //
+  // The prefix records WHERE a copy came from; its position records WHEN it wins. Two
+  // questions, two axes. These assertions hold them apart:
+  check(
+    "遍历的是原始 copies（保留 PATH 顺序）",
+    /for \(const copy of inPath\)/.test(renderSource),
+  );
+  check(
+    "每行按归属选前缀，而不是分组重排",
+    /ours \? "LINK" : "PATH"/.test(renderSource),
+  );
+  check(
+    "PATH 顺序不做二次排序",
+    !/\.sort\(/.test(renderSource.slice(renderSource.indexOf("export function renderDetection"))),
+  );
+  // Ours-but-not-on-PATH is the one case that is NOT in priority order, because it is not
+  // in the race at all. It must say so rather than silently looking like the winner.
+  check(
+    "不在 PATH 的本插件副本会标注出来",
+    /未在 PATH/.test(renderSource),
+  );
+  check(
+    "未装时打印 内置管理器 未安装",
+    /if \(!detection\.ownedPresent\)[\s\S]{0,120}内置管理器 未安装/.test(renderSource),
+  );
 
   // ══ 3. client.js with a fake loader ═══════════════════════════════════
   const clientSource = fs.readFileSync(path.join(ROOT, "client.js"), "utf8");
@@ -193,11 +267,9 @@ process.exit(0);
   }
   // ── ordering: the section must be registered before anything that can hang ──
   //
-  // This is the defect that made the row invisible while the dock line worked: an
-  // earlier version awaited `$mount` and registered afterwards, so a mount that never
-  // settled meant no row at all. A source-order assertion is the only way to keep that
-  // from coming back, because the failure is a timing one that no unit test of the
-  // component can observe.
+  // A source-order assertion is the only way to guard this: registering after an `await`
+  // means a mount that never settles produces no row at all, and no unit test of the
+  // component can observe a failure that lives in `apply()`'s statement order.
   {
     const stripped = clientSource
       .slice(clientSource.indexOf("async apply(ctx)"))

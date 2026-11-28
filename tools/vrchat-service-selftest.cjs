@@ -103,12 +103,11 @@ async function main() {
 
     // ══ service: status with a stubbed detector ═════════════════════════
     //
-    // The fixture has to be internally consistent: `renderDetection` marks a copy as
-    // ours by comparing its directory against `pluginBin`. An earlier version of this
-    // fixture put the "ours" copy under `C:\mine` while claiming `pluginBin` was the
-    // temp bin — so nothing matched and the tag never appeared. The assertion that
-    // caught it was the one checking for 「由 dsh-vrchat 管理」 in the rendered text, which is
-    // exactly the kind of check a self-consistent-looking fixture would otherwise pass.
+    // The fixture has to be internally consistent: `renderDetection` marks a copy as ours
+    // by comparing its directory against `pluginBin`, so a fixture that names one path for
+    // the copy and another for the bin produces no tag at all — and looks self-consistent
+    // while doing it. The assertion on 「由 dsh-vrchat 管理」 in the rendered text is what
+    // pins the two together.
     const pluginBin = path.join(root, "home", "dsh-vrchat", "bin");
     const oursPath = path.join(pluginBin, "vrc-get.exe");
     const fakeDetection = {
@@ -126,11 +125,10 @@ async function main() {
     };
     // ── the registration itself ───────────────────────────────────────────
     //
-    // These come FIRST because everything else in this file was green while the service
-    // was not registered at all. `DshVrchatService` used to be a plain class that stored
-    // `ctx` in a field; the methods worked, the assertions passed, and the panel still
-    // said `gateway/service-unavailable: active Service "dshVrchat" is unavailable`,
-    // because `ctx.get("dshVrchat")` had nothing to return.
+    // These come FIRST because method assertions alone cannot see a missing registration:
+    // a service that merely stores `ctx` in a field still answers every method call while
+    // `ctx.get("dshVrchat")` returns undefined and the panel reports
+    // `gateway/service-unavailable: active Service "dshVrchat" is unavailable`.
     //
     // A test that only exercises methods cannot see a missing `extends`. So the
     // construction is now asserted directly: the base class must have called
@@ -246,10 +244,39 @@ async function main() {
     // rows above it in monospace. The panel's own shape is checked by
     // `settings-wire-check` against `client.js`; these stay on the Host-side string.
     check("status 带渲染文本", /由 dsh-vrchat 管理/.test(status.vrcGet.text), status.vrcGet.text.slice(0, 120));
-    // SYMMETRY: our copy says 已安装, and so does each PATH copy. The block used to print
-    // 「本插件副本 未安装」 above a bare existing path, which reads as "missing".
-    check("本插件副本行有 已安装 状态词", /本插件副本\s+已安装/.test(status.vrcGet.text), status.vrcGet.text);
-    check("PATH 里那份也有 已安装 状态词", /PATH 里\s+已安装 2 份/.test(status.vrcGet.text), status.vrcGet.text);
+    // ONE LINE PER COPY, PREFIXED BY ITS SOURCE — and the two sources are kept apart.
+    //
+    // `copies` is the whole PROCESS PATH, and our `bin` is in it because
+    // `prependToHostPath` put it there. Listing it under `PATH:` would report our own
+    // process-scoped, non-persistent, self-inserted entry as something the environment
+    // provides. So the fixture below (ours at index 0, one external) must yield exactly
+    // ONE `PATH:` line plus a `LINK:` line for ours.
+    check("PATH 组只有环境那一份", (status.vrcGet.text.match(/^PATH: /gm) ?? []).length === 1, status.vrcGet.text);
+    check("我方那份走 LINK 行", /^LINK: .*由 dsh-vrchat 管理/m.test(status.vrcGet.text), status.vrcGet.text);
+    check("PATH 组里没有我方那份", !/PATH: .*\\Temp\\.*\\bin\\./.test(status.vrcGet.text), status.vrcGet.text);
+    check("外部副本标由外部环境管理", /PATH: .*由外部环境管理/.test(status.vrcGet.text), status.vrcGet.text);
+    // One external copy cannot multiply, so this warning must NOT fire here. The next
+    // fixture (two externals) is what proves it can.
+    check("单份外部时不提示多重生效", !/PATH 多重生效/.test(status.vrcGet.text), status.vrcGet.text);
+
+    // The other direction: TWO external copies must produce the warning. A field that can
+    // only ever be absent (or only ever present) is indistinguishable from a broken one,
+    // so both states are asserted.
+    const twoExternal = new svcMod.DshVrchatService(svcMod.testContext().ctx, {
+      env,
+      detect: async () => ({
+        ...fakeDetection,
+        ownedPresent: false,
+        ownedVersion: null,
+        copies: [
+          { path: "C:\\sys\\vrc-get.exe", dir: "C:\\sys", index: 0, version: "1.9.2" },
+          { path: "C:\\other\\vrc-get.exe", dir: "C:\\other", index: 3, version: "1.9.0" },
+        ],
+      }),
+    });
+    const twoText = (await twoExternal.status()).vrcGet.text;
+    check("两份外部时提示多重生效", /PATH 多重生效（首条优先）/.test(twoText), twoText);
+    check("两份外部时各占一行", (twoText.match(/^PATH: /gm) ?? []).length === 2, twoText);
     check("status 报 home", status.home === path.join(root, "home", "dsh-vrchat"), status.home);
     check("status 资源有 2 行", status.resources.length === 2, String(status.resources.length));
     check(

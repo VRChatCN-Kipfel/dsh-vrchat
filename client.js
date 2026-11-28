@@ -129,7 +129,16 @@ window.__ModuleLoader__.load({
         color: "var(--dsw-alias-label-secondary)",
       },
       row: { display: "flex", alignItems: "baseline", gap: "8px" },
-      key: { minWidth: "88px", color: "var(--dsw-alias-label-tertiary)" },
+      /**
+       * FIXED width, not `minWidth`.
+       *
+       * The label column has to line up across every row — that is the whole point of a
+       * key/value table. `minWidth` only sets a floor, so one longer label (「VCC 命令行
+       * 管理器」 is wider than 「命名空间」) pushes ITS value to the right and breaks the
+       * column for that row alone. A fixed width plus `flexShrink: 0` keeps every value on
+       * the same x, and the width is chosen to fit the longest label actually used.
+       */
+      key: { width: "132px", minWidth: "132px", flexShrink: 0, color: "var(--dsw-alias-label-tertiary)" },
       value: { color: "var(--dsw-alias-label-primary)", wordBreak: "break-all" },
       mono: {
         fontFamily: "var(--dsw-font-mono, monospace)",
@@ -160,17 +169,14 @@ window.__ModuleLoader__.load({
     /**
      * The DSH-VRChat settings section.
      *
-     * Renders in every state on purpose: mount still running, mount failed, namespace
-     * missing, read error, and success all produce a visible, distinguishable panel. A
-     * section that renders nothing on failure turns the next debugging step into
-     * guesswork — which is exactly what happened while this was being built.
+     * Renders in every state on purpose: mount running, mount failed, namespace missing,
+     * read error, and success each produce a visible, distinguishable panel.
      *
-     * WHY IT POLLS ITS OWN PROPS: `apply()` hands the slot a mutable `panelState` object
-     * and keeps working on it after the injection. Mutating an object does not re-render
-     * anything, and the Client has no subscription channel for "the mount finished". So
-     * the component re-reads the object on a short interval until the mount settles and
-     * the status reader arrives. 400 ms is faster than a person notices and cheap enough
-     * to be honest about.
+     * IT POLLS ITS OWN PROPS. `apply()` hands the slot a mutable `panelState` object and
+     * keeps working on it after the injection; mutating an object re-renders nothing, and
+     * the Client has no subscription channel for "the mount finished". So the component
+     * re-reads the object on a short interval until the mount settles and the status reader
+     * arrives.
      */
     function DshVrchatTab(props) {
       const [probePhase, setProbePhase] = React.useState(() => props.probe?.phase ?? "unknown");
@@ -237,67 +243,24 @@ window.__ModuleLoader__.load({
       } else if (snapshot === null) {
         rows.push(line(h, "状态", "读取中…"));
       } else {
-        rows.push(line(h, "DSH_HOME", snapshot.home ?? "?", { mono: true }));
-        const vg = snapshot.vrcGet ?? {};
-
-        // ── one row for the tool, one for where it lives ───────────────────
+        // ── VCC 命令行管理器 ───────────────────────────────────────────────
         //
-        // This block used to be five rows plus a 「工具解析」 sub-report that rendered
-        // `vg.text` — the SAME facts a second time in a monospace dump. It read as a
-        // wall of near-duplicates:
+        // A key/value row like every other line here: the label sits in the left column and
+        // the tool lines in the right, so it does not get a layout of its own. The value is
+        // the monospace block from `renderDetection`, which keeps the `PATH:` / `LINK:`
+        // prefixes and survives a copy-paste.
         //
-        //   vrc-get            v1.9.2  由外部环境管理
-        //     位置             C:\...\vrc-get.exe
-        //   工具解析            本插件副本    未安装
-        //                     PATH 里        已安装 1 份（第一份生效）
-        //                       C:\...\vrc-get.exe  v1.9.2  由外部环境管理
+        // No `DSH_HOME` row: that path is chosen by the Host (`%DSH_HOME%\dsh-vrchat`) and
+        // is not something this panel decides or changes. A row that is only read back
+        // verbatim is noise on a page whose job is "what state is the tool in".
         //
-        // Everything below the rule restated the two rows above it. The label that asks
-        // the actual question is `PATH` — that is where the winner is, and its version
-        // and owner are already on the row above.
-        const owner = vg.inEffectManagedByUs ? "由 dsh-vrchat 管理" : "由外部环境管理";
-        if (vg.inEffectPath) {
-          rows.push(
-            line(h, "vrc-get", `${vg.inEffectVersion ? `v${vg.inEffectVersion}` : "⚠ 版本未知"}   ${owner}`, {
-              style: vg.inEffectManagedByUs ? panelStyles.ok : undefined,
-            }),
-          );
-          rows.push(line(h, "PATH", vg.inEffectPath, { mono: true }));
-
-          // Only deviations from the ordinary case are worth rows: more than one copy
-          // means the winner shadows the rest, and silently hiding the others is the
-          // omission this repository keeps refusing to make.
-          const others = vg.copies.slice(1);
-          if (others.length > 0) {
-            rows.push(
-              line(h, "  其余", `PATH 里还有 ${others.length} 份，生效的是上面那份`, { mono: true }),
-            );
-            for (const copy of others) {
-              rows.push(
-                line(
-                  h,
-                  "    ",
-                  `${copy.path}  ${copy.version ? `v${copy.version}` : "⚠ 无法运行"}  ${copy.managedByUs ? "由 dsh-vrchat 管理" : "由外部环境管理"}`,
-                  { mono: true },
-                ),
-              );
-            }
-          }
-        } else {
-          rows.push(line(h, "vrc-get", "PATH 里没有", { style: panelStyles.bad }));
-          // "Not on PATH" is not the same as "we could not read PATH", and the plugin may
-          // still own a copy that simply is not exported. Say so instead of dropping it.
-          if (vg.ownedPresent === true) {
-            rows.push(
-              line(h, "  本插件副本", `v${vg.ownedVersion ?? "?"}（存在但不在 PATH）`, { mono: true }),
-            );
-          }
-        }
+        // `resources` below already contains the VPM repository list, so it is not rendered
+        // a second time — two rows saying 「未下载」 about one file read as two problems.
+        rows.push(
+          line(h, "VCC 命令行管理器", snapshot.vrcGet?.text ?? "（读不到）", { mono: true }),
+        );
 
         rows.push(h("hr", { style: panelStyles.hr }));
-        // `resources` already contains the VPM repository list, so it is NOT rendered a
-        // second time at the end. Two rows saying 「未下载」 about the same file read as
-        // two broken things.
         for (const resource of snapshot.resources ?? []) {
           rows.push(
             line(h, resource.label, resource.installed ? `已就绪 ${resource.version ?? ""}` : "未下载", {
@@ -312,38 +275,25 @@ window.__ModuleLoader__.load({
 
     return {
       /**
-       * `inject` declares `remote` as a plugin-level service — the same shape
-       * `dsh-mcp-panel` uses (`["slots", "locale", "remote", "sessions"]`).
+       * Both levels are required, exactly as `dsh-mcp-panel` does it:
+       *   plugin level   `remote`          → the parent service object
+       *   scoped inject  `remote.dshVrchat` → the mounted namespace
        *
-       * WHY THE PLUGIN LEVEL MATTERS: cordis resolves a service property ONLY for names
-       * in this map and throws `cannot get property "remote" without inject` otherwise.
-       * An earlier revision removed `remote` from here on the theory that it was a "hard
-       * gate" that could stop `apply()` from running. That theory was wrong — the panel
-       * itself proves `remote` is available (it printed 「remote 服务 可取到」), and the
-       * real reason the sidebar was empty was a duplicate loader entry id from the older
-       * `dsh-vrchat-kb` package. Removing the declaration did not fix anything; it only
-       * moved the same error one level down, to
-       * `cannot get property "remote.dshVrchat" without inject`.
-       *
-       * BOTH LEVELS ARE NEEDED, exactly as the reference plugin does it:
-       *   plugin level  `remote`          → the parent service object
-       *   scoped inject `remote.dshVrchat` → the mounted namespace
+       * The plugin level is not optional: cordis resolves a service property only for
+       * names in this map and throws `cannot get property "remote" without inject`
+       * otherwise, and that error names the property asked for rather than the missing
+       * declaration.
        */
       inject: ["slots", "remote"],
       async apply(ctx) {
         /**
-         * MUTABLE state the section reads at render time.
+         * Mutable state the panel reads at render time.
          *
-         * WHY A MUTABLE OBJECT AND NOT A RESOLVED VALUE: the sidebar entry must exist
-         * before anything that can hang. `await ctx.remote.$mount(...)` is exactly such a
-         * thing — if it never resolves, every `await`-then-register ordering leaves the
-         * sidebar empty, and an empty sidebar says nothing about why.
-         *
-         * `inject()` is called by the slot system when the component mounts, and it reads
-         * whatever this object holds AT THAT MOMENT. So the object is created first, the
-         * registration happens immediately, and the mount fills the object in later. The
-         * row is therefore always present, and always tells the truth about the current
-         * step.
+         * The sidebar row must exist before anything that can hang. `$mount` is such a
+         * thing, so this object is created first, the registration happens immediately, and
+         * the mount fills the object in later. `inject()` is called by the slot system when
+         * the component mounts and reads whatever the object holds AT THAT MOMENT — so the
+         * row is always present, and always reports the step it reached.
          */
         const panelState = {
           probe: { phase: "mounting", error: null, namespacePresent: false, remoteAvailable: false },
@@ -359,18 +309,12 @@ window.__ModuleLoader__.load({
         );
 
         /**
-         * ONE registration into `settings.section` — the Settings sidebar itself.
+         * ONE registration into `settings.section` — the Settings sidebar itself. That slot
+         * is the list holding 技能 / 通知提醒 / 内置插件 (`dsh-notify-me` registers there at
+         * order 45, `dsh-builtin-browser` and `computer-user` likewise).
          *
-         * WHY NOT `settings.plugins.tab`: that slot is the row of tabs INSIDE the
-         * 「内置插件」page, one level deeper than asked for. The request was a sidebar
-         * entry beside 技能 / 通知提醒 / 内置插件, and `settings.section` is that list
-         * (`dsh-notify-me` registers there at order 45, `dsh-builtin-browser` and
-         * `computer-user` likewise).
-         *
-         * REGISTERED BEFORE THE MOUNT, deliberately. An earlier version awaited
-         * `$mount` and then registered; if that promise never settled, no row appeared
-         * and the failure was invisible. Registering first means the row exists no
-         * matter what happens next, and the component reports which step it reached.
+         * Registered BEFORE the mount: a row that only appears once `$mount` settles would
+         * be missing precisely in the case where the mount never settles.
          */
         ctx.slots.inject("settings.section", () =>
           ctx.slots.register(
