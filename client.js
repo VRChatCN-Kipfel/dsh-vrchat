@@ -663,8 +663,12 @@ window.__ModuleLoader__.load({
         // its wording, which renderDetection owns; no status is reconstructed here.
         const textLines = (snapshot.vrcGet?.text ?? "（读不到）").split("\n");
         const managedIdx = textLines.findIndex((l) => /^内置管理器 /.test(l) || /由 dsh-vrchat 管理\s+未在 PATH$/.test(l));
-        const managedLine = managedIdx >= 0 ? textLines.splice(managedIdx, 1)[0] : "";
-        const displayText = textLines.join("\n");
+        // Detected copies are the list items here; mark each with a bullet so the block
+        // reads as a list rather than a wall of raw paths. Host text is left untouched —
+        // `vcc_status` prints the same lines and must stay byte-identical.
+        const bullet = (line) => (/^(LINK|PATH):/.test(line) ? ` · ${line}` : line);
+        const managedLine = managedIdx >= 0 ? bullet(textLines.splice(managedIdx, 1)[0]) : "";
+        const displayText = textLines.map(bullet).join("\n");
 
         let statusText;
         let statusTone = "";
@@ -678,7 +682,7 @@ window.__ModuleLoader__.load({
           ? h("div", { className: "dvc-progTrack" }, h("div", { className: "dvc-progFill", style: { width: `${pct}%` } }))
           : null;
         const whyTip = "上面若已有可用的 vrc-get，一般不用下载；遇到版本问题、或上面显示「环境缺失」时才需要。下载后插件会优先用自己这份，并校验文件安全。";
-        const managedTip = "这一行显示当前实际调用的 vrc-get：PATH 里第一个生效的副本。它可能来自系统，也可能来自插件自己。";
+        const managedTip = "这里显示当前可调用的 vrc-get：PATH 里第一个生效的副本。它可能来自系统，也可能来自插件自己。";
         const installLine = h(
           "div",
           { className: "dvc-toolLine" },
