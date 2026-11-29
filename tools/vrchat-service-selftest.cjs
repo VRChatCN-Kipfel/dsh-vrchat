@@ -31,9 +31,9 @@ async function main() {
 
   try {
     // ══ wire.js: descriptor shape ═══════════════════════════════════════
-    check("导出 5 个 invocation", wire.INVOCATIONS.length === 5, String(wire.INVOCATIONS.length));
+    check("导出 6 个 invocation", wire.INVOCATIONS.length === 6, String(wire.INVOCATIONS.length));
     const methods = wire.INVOCATIONS.map((d) => d.method);
-    for (const wanted of ["status", "installVrcGet", "jobStatus", "cancelJob", "refreshRepositories"]) {
+    for (const wanted of ["status", "installVrcGet", "jobStatus", "cancelJob", "refreshRepositories", "checkUpdate"]) {
       check(`有 ${wanted} 的 descriptor`, methods.includes(wanted), methods.join(","));
     }
     check(
@@ -151,15 +151,46 @@ async function main() {
       registration.typertRemote?.namespace === "dshVrchat",
       String(registration.typertRemote?.namespace),
     );
+    const remoteMethods = ["status", "installVrcGet", "jobStatus", "cancelJob", "refreshRepositories", "checkUpdate"];
     check(
-      "五个 Remote 方法都在原型上",
-      ["status", "installVrcGet", "jobStatus", "cancelJob", "refreshRepositories"].every(
-        (method) => typeof registration[method] === "function",
-      ),
-      ["status", "installVrcGet", "jobStatus", "cancelJob", "refreshRepositories"]
-        .filter((method) => typeof registration[method] !== "function")
-        .join(",") || "all",
+      "六个 Remote 方法都在原型上",
+      remoteMethods.every((method) => typeof registration[method] === "function"),
+      remoteMethods.filter((method) => typeof registration[method] !== "function").join(",") || "all",
     );
+
+    // REGRESSION: the Typert Gateway invokes methods with a receiver that inherits the
+    // service prototype but is NOT the exact constructed instance. A `#private` method
+    // called from a Remote method brand-checks that receiver and throws
+    // "Receiver must be an instance of class DshVrchatService". installVrcGet hit exactly
+    // this via `#remember`, so every remote method must survive a prototype-inherited
+    // receiver. Drive each method that way with a no-network deps bag.
+    {
+      const noNet = new svcMod.DshVrchatService(svcMod.testContext().ctx, {
+        env,
+        fetchImpl: async () => { throw new Error("NO_NETWORK_TEST"); },
+      });
+      const gatewayReceiver = Object.create(svcMod.DshVrchatService.prototype);
+      gatewayReceiver.deps = noNet.deps;
+      gatewayReceiver.env = noNet.env;
+      gatewayReceiver.jobs = noNet.jobs;
+      for (const method of ["status", "installVrcGet", "checkUpdate"]) {
+        let err = null;
+        try {
+          const args = method === "checkUpdate" ? ["stable"] : [];
+          await svcMod.DshVrchatService.prototype[method].call(gatewayReceiver, ...args);
+        } catch (e) {
+          err = String(e?.message ?? e);
+        }
+        check(
+          `${method} 在网关式 receiver 下不触发 brand 错误`,
+          err === null || !/Receiver must be an instance/.test(err),
+          err ?? "ok",
+        );
+      }
+      // installVrcGet must actually START a job under that receiver, not just avoid the throw.
+      const started = await svcMod.DshVrchatService.prototype.installVrcGet.call(gatewayReceiver);
+      check("网关式 receiver 下 installVrcGet 返回 jobId", typeof started?.jobId === "string", JSON.stringify(started));
+    }
 
     const service = new svcMod.DshVrchatService(svcMod.testContext().ctx, { env, detect: async () => fakeDetection });
 

@@ -226,12 +226,16 @@ window.__ModuleLoader__.load({
       ".dvc-tip{position:relative;display:inline-flex;align-items:center;margin-left:5px;outline:none;cursor:help}",
       ".dvc-tipMark{font-size:12px;line-height:1;color:var(--dsw-alias-state-business-primary,#3b82f6);opacity:.75}",
       ".dvc-tip:hover .dvc-tipMark,.dvc-tip:focus .dvc-tipMark{opacity:1}",
-      ".dvc-tipBubble{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%) translateY(4px);z-index:30;width:max-content;max-width:280px;box-sizing:border-box;padding:8px 11px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:8px;background:var(--dsw-alias-bg-layer-3,#26282c);color:var(--dsw-alias-label-secondary,rgba(90,90,90,.9));font-family:var(--dsw-font-sans,inherit);font-size:12px;line-height:18px;text-align:left;white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .12s ease,transform .12s ease}",
-      ".dvc-tip:hover .dvc-tipBubble,.dvc-tip:focus .dvc-tipBubble{opacity:1;transform:translateX(-50%) translateY(0)}",
+      // Anchored to the LEFT edge of the marker and opening rightward. Centering with
+      // translateX(-50%) let a tip near the panel's left edge overflow and get clipped;
+      // left-anchoring keeps the whole bubble inside as long as it is narrower than the
+      // panel, which 280px always is here.
+      ".dvc-tipBubble{position:absolute;bottom:calc(100% + 8px);left:0;transform:translateY(4px);z-index:30;width:max-content;max-width:280px;box-sizing:border-box;padding:8px 11px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:8px;background:var(--dsw-alias-bg-layer-3,#26282c);color:var(--dsw-alias-label-secondary,rgba(90,90,90,.9));font-family:var(--dsw-font-sans,inherit);font-size:12px;line-height:18px;text-align:left;white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .12s ease,transform .12s ease}",
+      ".dvc-tip:hover .dvc-tipBubble,.dvc-tip:focus .dvc-tipBubble{opacity:1;transform:translateY(0)}",
       // The label tip sits at the very top of the card: opening upward overflows the
       // settings panel and gets clipped, so this one opens downward instead.
-      ".dvc-tip.below .dvc-tipBubble{top:calc(100% + 8px);bottom:auto;transform:translateX(-50%) translateY(-4px)}",
-      ".dvc-tip.below:hover .dvc-tipBubble,.dvc-tip.below:focus .dvc-tipBubble{transform:translateX(-50%) translateY(0)}",
+      ".dvc-tip.below .dvc-tipBubble{top:calc(100% + 8px);bottom:auto;transform:translateY(-4px)}",
+      ".dvc-tip.below:hover .dvc-tipBubble,.dvc-tip.below:focus .dvc-tipBubble{transform:translateY(0)}",
       // The VCC card clips overflow for its rounded corners. Let this one card show its tip;
       // its children already stay inside the radius, so the visual corner is unchanged.
       ".dvc-card:has(.dvc-tip){overflow:visible}",
@@ -466,10 +470,16 @@ window.__ModuleLoader__.load({
         if (installVrcGet === null || jobId !== null) return;
         setJob(null);
         installVrcGet()
-          .then((started) => setJobId(String(started.jobId)))
+          .then((started) => {
+            console.log("[dsh-vrchat] installVrcGet started", started);
+            setJobId(String(started?.jobId));
+          })
           .catch((error) => {
+            // Show the ORIGINAL error text. An earlier version guessed "old host" from a
+            // keyword regex and hid the real cause — do not do that again.
             console.error("[dsh-vrchat] installVrcGet failed", error);
-            setJob({ phase: "failed", error: String(error?.message ?? error), text: "启动失败", finished: true });
+            const msg = String(error?.message ?? error);
+            setJob({ phase: "failed", error: msg, text: `启动失败：${msg}`, finished: true });
           });
       }
 
@@ -668,7 +678,7 @@ window.__ModuleLoader__.load({
           ? h("div", { className: "dvc-progTrack" }, h("div", { className: "dvc-progFill", style: { width: `${pct}%` } }))
           : null;
         const whyTip = "上面若已有可用的 vrc-get，一般不用下载；遇到版本问题、或上面显示「环境缺失」时才需要。下载后插件会优先用自己这份，并校验文件安全。";
-        const managedTip = "上面那行是当前生效的 vrc-get，可能是系统的，也可能根本没有。如果上面已有条目，通常不需要下面这份。";
+        const managedTip = "这一行显示当前实际调用的 vrc-get：PATH 里第一个生效的副本。它可能来自系统，也可能来自插件自己。";
         const installLine = h(
           "div",
           { className: "dvc-toolLine" },
