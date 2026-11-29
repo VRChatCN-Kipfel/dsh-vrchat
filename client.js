@@ -219,23 +219,22 @@ window.__ModuleLoader__.load({
       ".dvc-miniIcon{width:13px;height:13px;flex:none}",
       ".dvc-toolLine{display:flex;align-items:center;gap:10px;margin-top:6px}",
       ".dvc-toolLine>.dvc-mono{margin-right:auto;flex:none}",
-      ".dvc-toolText{min-width:0;text-align:right;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9));white-space:nowrap}",
+      ".dvc-toolText{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9));white-space:nowrap}",
+      ".dvc-toolLine>.dvc-miniBtn{flex:none}",
       ".dvc-progTrack{flex:0 0 90px;height:5px;border-radius:3px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.25));overflow:hidden}",
       ".dvc-progFill{height:100%;border-radius:3px;background:var(--dsw-alias-state-business-primary,#3b82f6);transition:width .3s ease}",
       ".dvc-labelAsk{font-size:11px;font-weight:400;line-height:20px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9))}",
       ".dvc-tip{position:relative;display:inline-flex;align-items:center;margin-left:5px;outline:none;cursor:help}",
       ".dvc-tipMark{font-size:12px;line-height:1;color:var(--dsw-alias-state-business-primary,#3b82f6);opacity:.75}",
       ".dvc-tip:hover .dvc-tipMark,.dvc-tip:focus .dvc-tipMark{opacity:1}",
-      // Anchored to the LEFT edge of the marker and opening rightward. Centering with
-      // translateX(-50%) let a tip near the panel's left edge overflow and get clipped;
-      // left-anchoring keeps the whole bubble inside as long as it is narrower than the
-      // panel, which 280px always is here.
-      ".dvc-tipBubble{position:absolute;bottom:calc(100% + 8px);left:0;transform:translateY(4px);z-index:30;width:max-content;max-width:280px;box-sizing:border-box;padding:8px 11px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:8px;background:var(--dsw-alias-bg-layer-3,#26282c);color:var(--dsw-alias-label-secondary,rgba(90,90,90,.9));font-family:var(--dsw-font-sans,inherit);font-size:12px;line-height:18px;text-align:left;white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .12s ease,transform .12s ease}",
+      // ONE bubble style for every tip. Default opens upward + rightward; the Tip component
+      // measures itself against the viewport on mount and adds `.flip-x` / `.below` when an
+      // edge would be crossed. Fixed directions always fail for a tip near one edge or the
+      // other — measuring once at mount handles both with no call-site argument.
+      ".dvc-tipBubble{position:absolute;bottom:calc(100% + 8px);left:0;transform:translateY(4px);z-index:30;width:max-content;max-width:min(280px,60vw);box-sizing:border-box;padding:8px 11px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:8px;background:var(--dsw-alias-bg-layer-3,#26282c);color:var(--dsw-alias-label-secondary,rgba(90,90,90,.9));font-family:var(--dsw-font-sans,inherit);font-size:12px;line-height:18px;text-align:left;white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .12s ease,transform .12s ease}",
+      ".dvc-tipBubble.flip-x{left:auto;right:0}",
+      ".dvc-tipBubble.below{top:calc(100% + 8px);bottom:auto;transform:translateY(-4px)}",
       ".dvc-tip:hover .dvc-tipBubble,.dvc-tip:focus .dvc-tipBubble{opacity:1;transform:translateY(0)}",
-      // The label tip sits at the very top of the card: opening upward overflows the
-      // settings panel and gets clipped, so this one opens downward instead.
-      ".dvc-tip.below .dvc-tipBubble{top:calc(100% + 8px);bottom:auto;transform:translateY(-4px)}",
-      ".dvc-tip.below:hover .dvc-tipBubble,.dvc-tip.below:focus .dvc-tipBubble{transform:translateY(0)}",
       // The VCC card clips overflow for its rounded corners. Let this one card show its tip;
       // its children already stay inside the radius, so the visual corner is unchanged.
       ".dvc-card:has(.dvc-tip){overflow:visible}",
@@ -305,19 +304,53 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * An ⓘ marker with a hover tooltip. Pure CSS visibility: no JS state, no listener,
-     * nothing to clean up. The bubble is positioned by the wrapper so it follows the marker
-     * wherever it is placed, and is clipped by nothing on this page.
+     * An ⓘ marker with a hover tooltip. ONE implementation for every tip on this page.
+     *
+     * Visibility is pure CSS (:hover/:focus), but DIRECTION is measured once on mount. The
+     * bubble is compared against the nearest CLIPPING ancestor — the settings panel scrolls
+     * and clips, so using the viewport was wrong: a bubble can be inside the window yet cut
+     * off by the panel. `.dvc-card` is overflow:visible (see CSS), so the search skips it and
+     * lands on the real clipper. Measuring beats a fixed direction — tips near opposite
+     * edges need opposite choices, and hardcoding one just moves the clipping.
      */
-    function tip(text, trigger, below) {
+    function Tip({ text, trigger }) {
+      const ref = React.useRef(null);
+      React.useEffect(() => {
+        const el = ref.current;
+        if (el === null || typeof el.getBoundingClientRect !== "function") return;
+        const bubble = el.querySelector(".dvc-tipBubble");
+        if (bubble === null) return;
+        // Nearest ancestor that actually clips overflow (the panel's scroll box).
+        let clip = el.parentElement;
+        while (clip !== null) {
+          const ov = getComputedStyle(clip).overflowX;
+          if (ov === "hidden" || ov === "auto" || ov === "scroll") break;
+          clip = clip.parentElement;
+        }
+        const bounds = clip !== null ? clip.getBoundingClientRect() : { top: 0, left: 0, right: window.innerWidth, bottom: window.innerHeight };
+        // Measure with the bubble laid out but invisible.
+        bubble.style.visibility = "hidden";
+        const r = bubble.getBoundingClientRect();
+        const pad = 6;
+        if (r.right > bounds.right - pad) bubble.classList.add("flip-x");
+        if (r.left < bounds.left + pad) bubble.classList.remove("flip-x");
+        // Opening upward would cross the clipper's top — drop it below the marker instead.
+        if (r.top < bounds.top + pad) bubble.classList.add("below");
+        bubble.style.visibility = "";
+      }, []);
       return h(
         "span",
-        { className: `dvc-tip${below ? " below" : ""}`, tabIndex: 0 },
+        { className: "dvc-tip", tabIndex: 0, ref },
         trigger === undefined
           ? h("span", { className: "dvc-tipMark", "aria-hidden": "true" }, "ⓘ")
           : trigger,
         h("span", { className: "dvc-tipBubble", role: "tooltip" }, text),
       );
+    }
+
+    /** Convenience wrapper so call sites stay terse. */
+    function tip(text, trigger) {
+      return h(Tip, { text, trigger });
     }
 
     /** ISO timestamp → local `YYYY-MM-DD HH:mm`. Invalid input returns null. */
@@ -688,7 +721,7 @@ window.__ModuleLoader__.load({
           { className: "dvc-toolLine" },
           h("span", { key: "managed", className: "dvc-mono" }, managedLine, tip(managedTip)),
           h("span", { key: "bar" }, bar),
-          h("span", { key: "status", className: `dvc-toolText${statusTone}` }, statusText,
+          h("span", { key: "status", className: `dvc-toolText${statusTone}`, title: statusText }, statusText,
             !busy && !vg.ownedPresent ? tip(whyTip) : null),
           h(
             "button",
@@ -706,7 +739,7 @@ window.__ModuleLoader__.load({
           "你可以把它理解成 VCC 或 ALCOM 的命令行版本。VCC 是图形界面，点按钮装包、建工程；vrc-get 是同一件事的命令行方式，脚本和自动化都能用。下面显示的是这台机器上实际能调用到的那一份。";
         wrap.push(...section("tool", "工具链", [
           stackRow("VCC 命令行管理器", displayText, {
-            labelAside: tip(vccTip, h("span", { className: "dvc-labelAsk" }, "这是什么？"), true),
+            labelAside: tip(vccTip, h("span", { className: "dvc-labelAsk" }, "这是什么？")),
             after: installLine,
           }),
         ]));
