@@ -333,7 +333,7 @@ process.exit(0);
       const c = without.mounts[0];
       check("contribution.package 是 dsh-vrchat", c.package === "dsh-vrchat", String(c.package));
       const methods = c.descriptors.map((d) => d.method);
-      check("status 与 checkUpdate 两个 descriptor 都在", methods.includes("status") && methods.includes("checkUpdate"), methods.join(","));
+      check("六个 descriptor 都在", ["status", "checkUpdate", "refreshRepositories", "installVrcGet", "jobStatus", "cancelJob"].every((m) => methods.includes(m)), methods.join(","));
       const d = c.descriptors.find((x) => x.method === "status");
       if (d) {
         check("codec 是 strict", d.result.mode === "strict", String(d.result.mode));
@@ -356,6 +356,8 @@ process.exit(0);
       const props = typeof real.inject === "function" ? real.inject() : {};
       check("inject 提供 readStatus", typeof props.readStatus === "function");
       check("inject 提供 checkUpdate（否则按钮永远 disabled）", typeof props.checkUpdate === "function");
+      check("inject 提供 refreshRepositories（否则刷新按钮永远 disabled）", typeof props.refreshRepositories === "function");
+      check("inject 提供 installVrcGet/jobStatus/cancelJob（否则下载按钮永远 disabled）", ["installVrcGet", "jobStatus", "cancelJob"].every((m) => typeof props[m] === "function"));
     }
   }
 } finally {

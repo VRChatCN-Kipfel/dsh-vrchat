@@ -134,6 +134,35 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /** No-parameter descriptor for the repository refresh; result is `Refreshed`. */
+    function refreshRepositoriesDescriptor() {
+      return {
+        id: "dsh-vrchat#dshVrchat/refreshRepositories",
+        service: "dshVrchat",
+        namespace: "dshVrchat",
+        method: "refreshRepositories",
+        invocation: { kind: "direct" },
+        parameters: [],
+        result: { mode: "strict", typeSymbol: "dsh-vrchat/wire#Refreshed", schema: null, create: () => null },
+        sourceLocation: { file: "lib/wire.js", line: 1, column: 1 },
+      };
+    }
+
+    /** The three endpoints behind the vrc-get download job: start, poll, cancel. */
+    const JOB_ID_CODEC = { mode: "strict", typeSymbol: "dsh-vrchat/wire#JobId", schema: null, create: () => null };
+    function jobCallDescriptor(method, resultType, withJobId) {
+      return {
+        id: `dsh-vrchat#dshVrchat/${method}`,
+        service: "dshVrchat",
+        namespace: "dshVrchat",
+        method,
+        invocation: { kind: "direct" },
+        parameters: withJobId ? [{ name: "jobId", wire: "jobId", source: "json", codec: JOB_ID_CODEC }] : [],
+        result: { mode: "strict", typeSymbol: resultType, schema: null, create: () => null },
+        sourceLocation: { file: "lib/wire.js", line: 1, column: 1 },
+      };
+    }
+
     /**
      * Design vocabulary borrowed from `dsh-notify-me` — the shipped settings page this one
      * sits beside in the sidebar. Mark + title + one-line purpose on top, small section
@@ -183,6 +212,29 @@ window.__ModuleLoader__.load({
       ".dvc-rowLabel{font-size:13px;font-weight:600;line-height:20px}",
       ".dvc-rowHint{font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9))}",
       ".dvc-value{flex:none;font-size:12px;line-height:18px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9));text-align:right;word-break:break-all}",
+      ".dvc-rowRight{display:flex;align-items:center;gap:10px;flex:none}",
+      ".dvc-miniBtn{display:inline-flex;align-items:center;gap:6px;border:1px solid rgba(59,130,246,.5);background:rgba(59,130,246,.14);color:var(--dsw-alias-state-business-primary,#3b82f6);border-radius:7px;padding:5px 12px;font-size:12px;font-weight:600;line-height:18px;font-family:inherit;cursor:pointer;white-space:nowrap}",
+      ".dvc-miniBtn:hover:not(:disabled){background:rgba(59,130,246,.24)}",
+      ".dvc-miniBtn:disabled{opacity:1;cursor:default;background:transparent;border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.35));color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9))}",
+      ".dvc-miniIcon{width:13px;height:13px;flex:none}",
+      ".dvc-toolLine{display:flex;align-items:center;gap:10px;margin-top:6px}",
+      ".dvc-toolLine>.dvc-mono{margin-right:auto;flex:none}",
+      ".dvc-toolText{min-width:0;text-align:right;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:11px;line-height:17px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9));white-space:nowrap}",
+      ".dvc-progTrack{flex:0 0 90px;height:5px;border-radius:3px;background:var(--dsw-alias-bg-layer-1,rgba(128,128,128,.25));overflow:hidden}",
+      ".dvc-progFill{height:100%;border-radius:3px;background:var(--dsw-alias-state-business-primary,#3b82f6);transition:width .3s ease}",
+      ".dvc-labelAsk{font-size:11px;font-weight:400;line-height:20px;color:var(--dsw-alias-label-tertiary,rgba(120,120,120,.9))}",
+      ".dvc-tip{position:relative;display:inline-flex;align-items:center;margin-left:5px;outline:none;cursor:help}",
+      ".dvc-tipMark{font-size:12px;line-height:1;color:var(--dsw-alias-state-business-primary,#3b82f6);opacity:.75}",
+      ".dvc-tip:hover .dvc-tipMark,.dvc-tip:focus .dvc-tipMark{opacity:1}",
+      ".dvc-tipBubble{position:absolute;bottom:calc(100% + 8px);left:50%;transform:translateX(-50%) translateY(4px);z-index:30;width:max-content;max-width:280px;box-sizing:border-box;padding:8px 11px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:8px;background:var(--dsw-alias-bg-layer-3,#26282c);color:var(--dsw-alias-label-secondary,rgba(90,90,90,.9));font-family:var(--dsw-font-sans,inherit);font-size:12px;line-height:18px;text-align:left;white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .12s ease,transform .12s ease}",
+      ".dvc-tip:hover .dvc-tipBubble,.dvc-tip:focus .dvc-tipBubble{opacity:1;transform:translateX(-50%) translateY(0)}",
+      // The label tip sits at the very top of the card: opening upward overflows the
+      // settings panel and gets clipped, so this one opens downward instead.
+      ".dvc-tip.below .dvc-tipBubble{top:calc(100% + 8px);bottom:auto;transform:translateX(-50%) translateY(-4px)}",
+      ".dvc-tip.below:hover .dvc-tipBubble,.dvc-tip.below:focus .dvc-tipBubble{transform:translateX(-50%) translateY(0)}",
+      // The VCC card clips overflow for its rounded corners. Let this one card show its tip;
+      // its children already stay inside the radius, so the visual corner is unchanged.
+      ".dvc-card:has(.dvc-tip){overflow:visible}",
       ".dvc-mono{margin:0;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:11px;line-height:17px;color:var(--dsw-alias-label-primary,rgba(20,20,20,.9));white-space:pre-wrap;word-break:break-all}",
       ".dvc-ok{color:var(--dsw-alias-state-business-primary,#3b82f6)}",
       ".dvc-bad{color:var(--dsw-alias-state-error-primary,#d33)}",
@@ -228,6 +280,50 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** Small download / refresh glyph for the repository button. */
+    function repoIcon(refreshing) {
+      return h(
+        "svg",
+        {
+          className: "dvc-miniIcon",
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          "stroke-width": 2,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "aria-hidden": "true",
+        },
+        refreshing
+          ? h("path", { d: "M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" })
+          : h("path", { d: "M12 3v12m0 0 4-4m-4 4-4-4M4 19h16" }),
+      );
+    }
+
+    /**
+     * An ⓘ marker with a hover tooltip. Pure CSS visibility: no JS state, no listener,
+     * nothing to clean up. The bubble is positioned by the wrapper so it follows the marker
+     * wherever it is placed, and is clipped by nothing on this page.
+     */
+    function tip(text, trigger, below) {
+      return h(
+        "span",
+        { className: `dvc-tip${below ? " below" : ""}`, tabIndex: 0 },
+        trigger === undefined
+          ? h("span", { className: "dvc-tipMark", "aria-hidden": "true" }, "ⓘ")
+          : trigger,
+        h("span", { className: "dvc-tipBubble", role: "tooltip" }, text),
+      );
+    }
+
+    /** ISO timestamp → local `YYYY-MM-DD HH:mm`. Invalid input returns null. */
+    function formatLocalTime(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return null;
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    }
+
     /** Label on the left, one value hard right — the row shape every card in this page uses. */
     function row(label, value, options = {}) {
       // `key` is only supplied by the one caller that builds rows in a loop. React wants it
@@ -241,7 +337,8 @@ window.__ModuleLoader__.load({
       );
       if (value === undefined || value === null) return h("div", { className: "dvc-row", ...id }, left);
       const tone = options.tone === undefined ? "" : ` ${options.tone}`;
-      return h("div", { className: "dvc-row", ...id }, left, h("div", { className: `dvc-value${tone}` }, value));
+      const right = h("div", { className: "dvc-rowRight" }, h("span", { className: `dvc-value${tone}` }, value), options.aside ?? null);
+      return h("div", { className: "dvc-row", ...id }, left, right);
     }
 
     /**
@@ -258,8 +355,9 @@ window.__ModuleLoader__.load({
       return h(
         "div",
         { className: "dvc-row dvc-rowStack", ...id },
-        h("div", { className: "dvc-rowLabel" }, label),
+        h("div", { className: "dvc-rowLabel" }, label, options.labelAside ?? null),
         h("pre", { className: `dvc-mono${tone}` }, body),
+        options.after ?? null,
       );
     }
 
@@ -283,20 +381,42 @@ window.__ModuleLoader__.load({
       const [checkUpdate, setCheckUpdate] = React.useState(() =>
         typeof props.checkUpdate === "function" ? props.checkUpdate : null,
       );
+      const [refreshRepositories, setRefreshRepositories] = React.useState(() =>
+        typeof props.refreshRepositories === "function" ? props.refreshRepositories : null,
+      );
+      const [installVrcGet, setInstallVrcGet] = React.useState(() =>
+        typeof props.installVrcGet === "function" ? props.installVrcGet : null,
+      );
+      const [jobStatus, setJobStatus] = React.useState(() =>
+        typeof props.jobStatus === "function" ? props.jobStatus : null,
+      );
+      const [cancelJob, setCancelJob] = React.useState(() =>
+        typeof props.cancelJob === "function" ? props.cancelJob : null,
+      );
       const [snapshot, setSnapshot] = React.useState(null);
       const [channel, setChannel] = React.useState("stable");
       const [updateResult, setUpdateResult] = React.useState(null);
       const [checking, setChecking] = React.useState(false);
+      const [repoRefreshing, setRepoRefreshing] = React.useState(false);
+      const [jobId, setJobId] = React.useState(null);
+      const [job, setJob] = React.useState(null);
       const [ddOpen, setDdOpen] = React.useState(false);
 
+      const readers = [readStatus, checkUpdate, refreshRepositories, installVrcGet, jobStatus, cancelJob];
       React.useEffect(() => {
-        if (readStatus !== null && checkUpdate !== null) return undefined;
+        if (readers.every((r) => r !== null)) return undefined;
         const timer = setInterval(() => {
           if (typeof props.readStatus === "function") setReadStatus(() => props.readStatus);
           if (typeof props.checkUpdate === "function") setCheckUpdate(() => props.checkUpdate);
+          if (typeof props.refreshRepositories === "function") setRefreshRepositories(() => props.refreshRepositories);
+          if (typeof props.installVrcGet === "function") setInstallVrcGet(() => props.installVrcGet);
+          if (typeof props.jobStatus === "function") setJobStatus(() => props.jobStatus);
+          if (typeof props.cancelJob === "function") setCancelJob(() => props.cancelJob);
         }, 400);
         return () => clearInterval(timer);
-      }, [readStatus, checkUpdate, props.readStatus, props.checkUpdate]);
+        // `readers` is rebuilt each render; depend on the props, which are stable.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [props.readStatus, props.checkUpdate, props.refreshRepositories, props.installVrcGet, props.jobStatus, props.cancelJob]);
 
       React.useEffect(() => {
         if (readStatus === null) return undefined;
@@ -323,6 +443,73 @@ window.__ModuleLoader__.load({
           .catch((error) => setUpdateResult({ channel, current: null, latest: null, upToDate: null, unreleased: false, url: "", error: String(error?.message ?? error) }))
           .finally(() => setChecking(false));
       }
+
+      // Refresh the repository list on click. The Host writes the file; once it is done we
+      // re-read status so the 更新时间 and 行数 on this row reflect the new file rather than
+      // staying stale until the page is reopened.
+      function runRepoRefresh() {
+        if (refreshRepositories === null || repoRefreshing) return;
+        setRepoRefreshing(true);
+        refreshRepositories()
+          .then((result) => {
+            if (result?.ok === false) console.error("[dsh-vrchat] refreshRepositories:", result.message);
+            if (readStatus !== null) return readStatus().then((v) => setSnapshot(v));
+            return undefined;
+          })
+          .catch((error) => {
+            console.error("[dsh-vrchat] refreshRepositories failed", error);
+          })
+          .finally(() => setRepoRefreshing(false));
+      }
+
+      function startInstall() {
+        if (installVrcGet === null || jobId !== null) return;
+        setJob(null);
+        installVrcGet()
+          .then((started) => setJobId(String(started.jobId)))
+          .catch((error) => {
+            console.error("[dsh-vrchat] installVrcGet failed", error);
+            setJob({ phase: "failed", error: String(error?.message ?? error), text: "启动失败", finished: true });
+          });
+      }
+
+      function cancelInstall() {
+        if (cancelJob === null || jobId === null) return;
+        cancelJob(jobId)
+          .then((final) => setJob(final))
+          .catch((error) => console.error("[dsh-vrchat] cancelJob failed", error));
+      }
+
+      // Poll the active job once a second until it reaches a terminal phase. The result is
+      // kept in `job` after finishing so the user sees 完成 / 失败 rather than a button that
+      // silently resets; the next download click clears it.
+      React.useEffect(() => {
+        if (jobId === null || jobStatus === null) return undefined;
+        let stopped = false;
+        let timer = null;
+        const tick = () => {
+          jobStatus(jobId)
+            .then((s) => {
+              if (stopped) return;
+              setJob(s);
+              if (s?.finished) {
+                if (readStatus !== null) readStatus().then((v) => setSnapshot(v)).catch(() => {});
+                return;
+              }
+              timer = setTimeout(tick, 1000);
+            })
+            .catch((error) => {
+              if (stopped) return;
+              console.error("[dsh-vrchat] jobStatus failed", error);
+              timer = setTimeout(tick, 1000);
+            });
+        };
+        tick();
+        return () => {
+          stopped = true;
+          if (timer !== null) clearTimeout(timer);
+        };
+      }, [jobId, jobStatus, readStatus]);
 
       // Changing the channel clears the old channel's answer: showing a stable tag next to a
       // "preview" dropdown is precisely the two-truths mix-up the Host function avoids.
@@ -452,14 +639,89 @@ window.__ModuleLoader__.load({
         // No `DSH_HOME` row: that path is chosen by the Host (`%DSH_HOME%\dsh-vrchat`) and
         // is not something this panel decides or changes. A row that is only read back
         // verbatim is noise on a page whose job is "what state is the tool in".
-        wrap.push(
-          ...section("tool", "工具链", [stackRow("VCC 命令行管理器", snapshot.vrcGet?.text ?? "（读不到）")]),
-        );
+        // The managed-download control lives at the end of the same mono block, right below
+        // the 「内置管理器」 line, so it reads as part of the VCC toolchain rather than a
+        // second labelled row. The system may already have a vrc-get on PATH; this button is
+        // about installing OUR copy (which the plugin then puts first on PATH).
+        const busy = job !== null && job.finished !== true;
+        const pct = typeof job?.percent === "number" ? job.percent : null;
+        const vg = snapshot.vrcGet ?? {};
 
-        // `resources` below already contains the VPM repository list, so it is not rendered
-        // a second time — two rows saying 「未下载」 about one file read as two problems.
+        // The "本插件副本" status line stays the Host's own words, but it is pulled out of
+        // the mono block so the download control can sit on the SAME row as it: left side
+        // 「内置管理器 未安装」, right side state + button. Which line to pull is decided by
+        // its wording, which renderDetection owns; no status is reconstructed here.
+        const textLines = (snapshot.vrcGet?.text ?? "（读不到）").split("\n");
+        const managedIdx = textLines.findIndex((l) => /^内置管理器 /.test(l) || /由 dsh-vrchat 管理\s+未在 PATH$/.test(l));
+        const managedLine = managedIdx >= 0 ? textLines.splice(managedIdx, 1)[0] : "";
+        const displayText = textLines.join("\n");
+
+        let statusText;
+        let statusTone = "";
+        if (job !== null) {
+          statusText = job.text || job.phase;
+          statusTone = job.phase === "failed" ? " dvc-bad" : job.phase === "done" ? " dvc-ok" : "";
+        } else {
+          statusText = vg.ownedPresent ? `已装本插件副本 v${vg.ownedVersion ?? "?"}` : "为什么我们需要它";
+        }
+        const bar = job !== null && pct !== null
+          ? h("div", { className: "dvc-progTrack" }, h("div", { className: "dvc-progFill", style: { width: `${pct}%` } }))
+          : null;
+        const whyTip = "上面若已有可用的 vrc-get，一般不用下载；遇到版本问题、或上面显示「环境缺失」时才需要。下载后插件会优先用自己这份，并校验文件安全。";
+        const managedTip = "上面那行是当前生效的 vrc-get，可能是系统的，也可能根本没有。如果上面已有条目，通常不需要下面这份。";
+        const installLine = h(
+          "div",
+          { className: "dvc-toolLine" },
+          h("span", { key: "managed", className: "dvc-mono" }, managedLine, tip(managedTip)),
+          h("span", { key: "bar" }, bar),
+          h("span", { key: "status", className: `dvc-toolText${statusTone}` }, statusText,
+            !busy && !vg.ownedPresent ? tip(whyTip) : null),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "dvc-miniBtn",
+              onClick: busy ? cancelInstall : startInstall,
+              disabled: installVrcGet === null || (busy && cancelJob === null),
+            },
+            repoIcon(busy),
+            busy ? "取消" : vg.ownedPresent ? "更新" : "下载 vrc-get",
+          ),
+        );
+        const vccTip =
+          "你可以把它理解成 VCC 或 ALCOM 的命令行版本。VCC 是图形界面，点按钮装包、建工程；vrc-get 是同一件事的命令行方式，脚本和自动化都能用。下面显示的是这台机器上实际能调用到的那一份。";
+        wrap.push(...section("tool", "工具链", [
+          stackRow("VCC 命令行管理器", displayText, {
+            labelAside: tip(vccTip, h("span", { className: "dvc-labelAsk" }, "这是什么？"), true),
+            after: installLine,
+          }),
+        ]));
+
         const resourceRows = [];
         for (const resource of snapshot.resources ?? []) {
+          // The VPM repository list is the one resource with a real refresh action. Its
+          // "version" is the local file's mtime rather than a semantic version — showing
+          // that timestamp is more honest than inventing a version number for a URL list.
+          if (resource.kind === "repositories") {
+            const repos = snapshot.repositories ?? {};
+            const when = repos.updatedAt ? formatLocalTime(repos.updatedAt) : null;
+            const value = repos.present
+              ? `${repos.lines ?? "?"} 个 URL · 更新于 ${when ?? "未知"}`
+              : "未下载";
+            resourceRows.push(
+              row(resource.label, value, {
+                key: resource.label,
+                tone: repos.present ? "dvc-ok" : undefined,
+                aside: h(
+                  "button",
+                  { type: "button", className: "dvc-miniBtn", onClick: runRepoRefresh, disabled: refreshRepositories === null || repoRefreshing },
+                  repoIcon(repoRefreshing),
+                  repoRefreshing ? "刷新中…" : repos.present ? "刷新" : "下载",
+                ),
+              }),
+            );
+            continue;
+          }
           resourceRows.push(
             row(resource.label, resource.installed ? `已就绪 ${resource.version ?? ""}`.trim() : "未下载", {
               key: resource.label,
@@ -488,7 +750,14 @@ window.__ModuleLoader__.load({
       async apply(ctx) {
         // Register first: everything below can hang on $mount, and the sidebar row must
         // already exist by then. The component polls this object until readStatus appears.
-        const panelState = { readStatus: null, checkUpdate: null };
+        const panelState = {
+          readStatus: null,
+          checkUpdate: null,
+          refreshRepositories: null,
+          installVrcGet: null,
+          jobStatus: null,
+          cancelJob: null,
+        };
 
         // The dock line stays exactly as it was; the settings section is additive.
         ctx.slots.inject("conversation.composer.dock", () =>
@@ -533,7 +802,14 @@ window.__ModuleLoader__.load({
         try {
           await remote.$mount({
             package: "dsh-vrchat",
-            descriptors: [probeDescriptor(), updateDescriptor()],
+            descriptors: [
+              probeDescriptor(),
+              updateDescriptor(),
+              refreshRepositoriesDescriptor(),
+              jobCallDescriptor("installVrcGet", "dsh-vrchat/wire#Started", false),
+              jobCallDescriptor("jobStatus", "dsh-vrchat/wire#Job", true),
+              jobCallDescriptor("cancelJob", "dsh-vrchat/wire#Job", true),
+            ],
           });
         } catch (error) {
           console.error("[dsh-vrchat] remote.$mount failed", error);
@@ -566,6 +842,25 @@ window.__ModuleLoader__.load({
               }
               return result.value;
             };
+            panelState.refreshRepositories = async () => {
+              const result = await scope.remote.dshVrchat.refreshRepositories();
+              if (!result?.ok) {
+                throw new Error(`${result?.error?.code ?? "unknown"}: ${result?.error?.message ?? "调用失败"}`);
+              }
+              return result.value;
+            };
+            // Unwrap the `{ok, value}` envelope for the three job calls, so the component
+            // sees a plain `Started` / `Job` object or a thrown error.
+            const call = async (method, ...args) => {
+              const result = await scope.remote.dshVrchat[method](...args);
+              if (!result?.ok) {
+                throw new Error(`${result?.error?.code ?? "unknown"}: ${result?.error?.message ?? "调用失败"}`);
+              }
+              return result.value;
+            };
+            panelState.installVrcGet = () => call("installVrcGet");
+            panelState.jobStatus = (jobId) => call("jobStatus", jobId);
+            panelState.cancelJob = (jobId) => call("cancelJob", jobId);
           });
         }
       },
